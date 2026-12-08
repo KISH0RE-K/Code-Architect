@@ -1,0 +1,288 @@
+
+/* =========================================
+   GitHub Default Branch Confirmation Modal
+========================================= */
+
+.github-modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  padding: 20px;
+
+  background: rgba(28, 20, 43, 0.48);
+  backdrop-filter: blur(4px);
+
+  animation: github-overlay-show 0.2s ease;
+}
+
+.github-confirm-modal {
+  width: 100%;
+  max-width: 440px;
+
+  overflow: hidden;
+
+  background: #ffffff;
+  border: 1px solid #eee8f5;
+  border-radius: 16px;
+
+  box-shadow:
+    0 24px 70px rgba(31, 20, 52, 0.18),
+    0 4px 12px rgba(31, 20, 52, 0.06);
+
+  animation: github-modal-show 0.22s ease;
+}
+
+.github-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+
+  padding: 22px 23px 0;
+}
+
+.github-modal-icon {
+  width: 46px;
+  height: 46px;
+
+  display: grid;
+  place-items: center;
+
+  color: #762be9;
+  background: #f2eaff;
+
+  border-radius: 12px;
+}
+
+.github-modal-close {
+  width: 34px;
+  height: 34px;
+
+  display: grid;
+  place-items: center;
+
+  color: #898197;
+  background: #faf9fc;
+
+  border: 1px solid #eeeaf4;
+  border-radius: 8px;
+
+  cursor: pointer;
+  transition: 0.2s ease;
+}
+
+.github-modal-close:hover:not(:disabled) {
+  color: #7024eb;
+  background: #f2eaff;
+  border-color: #e3d5ff;
+}
+
+.github-modal-close:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.github-modal-content {
+  padding: 19px 23px 22px;
+}
+
+.github-modal-content .github-eyebrow {
+  margin-bottom: 8px;
+}
+
+.github-modal-content h2 {
+  margin: 0 0 9px;
+
+  color: #302943;
+
+  font-family: Manrope, sans-serif;
+  font-size: 19px;
+  font-weight: 800;
+  line-height: 1.4;
+}
+
+.github-modal-content > p {
+  margin: 0;
+
+  color: #898197;
+
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.github-modal-branch {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+
+  margin-top: 19px;
+  padding: 13px;
+
+  background: #faf8ff;
+  border: 1px solid #e9defe;
+  border-radius: 10px;
+}
+
+.github-modal-branch-icon {
+  width: 36px;
+  height: 36px;
+
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+
+  color: #762be9;
+  background: #f0e7ff;
+
+  border-radius: 9px;
+}
+
+.github-modal-branch > div:nth-child(2) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 5px;
+
+  min-width: 0;
+}
+
+.github-modal-branch small {
+  color: #9991a7;
+  font-size: 12px;
+}
+
+.github-modal-branch strong {
+  color: #40384f;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.github-modal-default-tag {
+  padding: 5px 8px;
+
+  color: #238a55;
+  background: #eaf9f0;
+
+  border-radius: 20px;
+
+  font-size: 11px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.github-modal-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+
+  margin-top: 14px;
+  padding: 12px;
+
+  color: #b17b2d;
+  background: #fff9ee;
+
+  border: 1px solid #f5e8ce;
+  border-radius: 9px;
+}
+
+.github-modal-warning svg {
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.github-modal-warning p {
+  margin: 0;
+
+  color: #927344;
+
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.github-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 9px;
+
+  padding: 15px 23px 20px;
+
+  background: #fcfbfd;
+  border-top: 1px solid #f0ecf5;
+}
+
+.github-modal-actions .github-button {
+  min-width: 115px;
+  min-height: 38px;
+}
+
+.github-modal-actions .github-button-primary {
+  min-width: 145px;
+}
+
+/* Animations */
+
+@keyframes github-overlay-show {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes github-modal-show {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.98);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* Responsive */
+
+@media (max-width: 480px) {
+  .github-modal-overlay {
+    padding: 14px;
+  }
+
+  .github-confirm-modal {
+    max-width: 100%;
+    border-radius: 13px;
+  }
+
+  .github-modal-header {
+    padding: 17px 17px 0;
+  }
+
+  .github-modal-content {
+    padding: 16px 17px 19px;
+  }
+
+  .github-modal-content h2 {
+    font-size: 17px;
+  }
+
+  .github-modal-actions {
+    padding: 13px 17px 17px;
+  }
+
+  .github-modal-actions .github-button {
+    min-width: 0;
+    flex: 1;
+    padding: 0 9px;
+    font-size: 12px;
+  }
+
+  .github-modal-branch {
+    flex-wrap: wrap;
+  }
+}

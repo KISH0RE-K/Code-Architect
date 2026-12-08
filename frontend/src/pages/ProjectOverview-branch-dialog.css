@@ -1,0 +1,194 @@
+/* GitHub branch selection dialog */
+.po-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(10, 15, 28, 0.62);
+  backdrop-filter: blur(4px);
+}
+
+.po-branch-dialog {
+  width: min(100%, 440px);
+  padding: 26px;
+  border: 1px solid var(--border-color, rgba(148, 163, 184, 0.25));
+  border-radius: 16px;
+  background: var(--panel-bg, #fff);
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.24);
+}
+
+.po-branch-dialog-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 18px;
+}
+
+.po-branch-dialog h3 {
+  margin: 0 0 8px;
+  font-size: 1.2rem;
+}
+
+.po-branch-dialog > p {
+  margin: 0 0 22px;
+  color: var(--text-muted, #64748b);
+  line-height: 1.5;
+}
+
+.po-branch-dialog > label {
+  display: block;
+  margin-bottom: 8px;
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+
+.po-branch-dialog select {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-color, #cbd5e1);
+  border-radius: 9px;
+  background: var(--input-bg, #fff);
+  color: inherit;
+  font: inherit;
+}
+
+.po-branch-loading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  color: var(--text-muted, #64748b);
+}
+
+.po-branch-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 24px;
+}
+
+.po-branch-dialog-actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+@media (max-width: 480px) {
+  .po-branch-dialog {
+    padding: 20px;
+  }
+
+  .po-branch-dialog-actions {
+    flex-direction: column-reverse;
+  }
+
+  .po-branch-dialog-actions button {
+    width: 100%;
+  }
+}
+
+/* Keep action cards tidy and make repository/deployment links consistent. */
+.po-action-card .po-view-action {
+  display: inline-flex;
+  width: 100%;
+  min-height: 40px;
+  margin-top: 10px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  text-decoration: none;
+}
+
+/* Branch dialog: keep labels, select and footer in separate rows. */
+.po-branch-dialog > label {
+  display: block !important;
+  margin: 18px 0 8px;
+}
+
+.po-branch-dialog select {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0;
+}
+
+.po-branch-dialog-actions {
+  position: static;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  padding-top: 18px;
+  border-top: 1px solid var(--border-color, #e5e7eb);
+}
+
+
+/* Place GitHub push/view and Vercel deploy/view actions side by side. */
+.po-action-buttons {
+  display: flex;
+  align-items: stretch;
+  gap: 10px;
+  width: 100%;
+  margin-top: auto;
+}
+
+.po-action-buttons > .button {
+  display: inline-flex;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 42px;
+  margin-top: 0;
+  padding: 10px 12px;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  text-align: center;
+  white-space: normal;
+  text-decoration: none;
+  font-size: 14.5px;
+}
+
+.po-action-buttons > .po-view-action {
+  width: auto;
+}
+
+@media (max-width: 520px) {
+  .po-action-buttons {
+    flex-direction: column;
+  }
+
+  .po-action-buttons > .button {
+    width: 100%;
+  }
+}
+
+
+/* When a GitHub repository exists, show Manage Git and View Repository side by side. */
+.po-action-buttons > .po-manage-git-action {
+  display: inline-flex;
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  text-decoration: none;
+}
+
+.po-action-buttons > .po-view-action {
+  display: inline-flex;
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+  margin-top: 0;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  text-decoration: none;
+}

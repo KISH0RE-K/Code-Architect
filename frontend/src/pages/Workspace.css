@@ -1,0 +1,224 @@
+/* Code Architect - light VS Code-inspired workspace */
+.workspace-page {
+  width: 100%;
+  min-width: 0;
+  padding: 26px clamp(14px, 2vw, 30px) 34px;
+  background: #f8fafc;
+  color: #202536;
+  box-sizing: border-box;
+}
+.workspace-page * { box-sizing: border-box; }
+.workspace-page-header { max-width: 1600px; margin: 0 auto 20px; }
+.workspace-page-top { display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:20px; }
+.ws-back,.ws-manage { display:inline-flex; align-items:center; gap:8px; text-decoration:none; border-radius:9px; padding:10px 14px; font-size:14.5px; font-weight:650; }
+.ws-back { color:#394155; background:#fff; border:1px solid #e5e7eb; }
+.ws-manage { color:#fff; background:#7138d5; }
+.workspace-heading > span { color:#8052d6; font-size:13px; letter-spacing:1.5px; font-weight:800; }
+.workspace-heading h1 { margin:7px 0 5px; font-size:clamp(22px,2vw,30px); line-height:1.2; color:#202536; }
+.workspace-heading p { margin:0; color:#788195; font-size:14.5px; line-height:1.6; }
+.workspace-shell { max-width:1600px; width:100%; margin:0 auto; border:1px solid #e5e7eb; border-radius:14px; overflow:hidden; background:#fff; box-shadow:0 8px 28px rgba(25,35,55,.06); }
+.workspace-toolbar { height:52px; display:flex; justify-content:space-between; align-items:center; gap:12px; padding:0 14px; background:#fff; border-bottom:1px solid #e8ebf0; }
+.ws-toolbar-left,.ws-breadcrumb,.ws-status { display:flex; align-items:center; gap:10px; min-width:0; }
+.ws-breadcrumb { color:#8a93a4; font-size:14px; }
+.ws-breadcrumb b { color:#4b5568; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ws-status { color:#26966b; font-size:13px; white-space:nowrap; }
+.ws-icon-button { width:34px; height:34px; display:inline-flex; align-items:center; justify-content:center; border:1px solid #e5e7eb; background:#fff; color:#687386; border-radius:9px; cursor:pointer; flex:0 0 auto; }
+.ws-icon-button:hover,.ws-action-button:hover { background:#f5f3ff; color:#7138d5; border-color:#d9ccfa; }
+.workspace-main { display:flex; align-items:stretch; width:100%; height:min(760px, calc(100vh - 310px)); min-height:470px; min-width:0; background:#fff; overflow:hidden; }
+.workspace-sidebar { width:var(--explorer-width,280px); min-width:210px; max-width:520px; flex:0 0 var(--explorer-width,280px); display:flex; flex-direction:column; min-height:0; background:#fff; border-right:0; }
+.ws-sidebar-header { height:48px; flex:0 0 48px; display:flex; align-items:center; justify-content:space-between; padding:0 12px 0 16px; background:#f8fafc; border-bottom:1px solid #e8ebf0; color:#354052; }
+.ws-sidebar-header > div { display:flex; align-items:center; gap:9px; font-size:14px; }
+.ws-search { height:36px; margin:12px 10px 8px; padding:0 10px; display:flex; align-items:center; gap:8px; border:1px solid #e3e7ee; border-radius:8px; color:#929bad; background:#fff; }
+.ws-search input { width:100%; min-width:0; border:0; outline:0; color:#344054; background:transparent; font-size:14px; }
+.ws-project-root { display:flex; align-items:center; gap:7px; padding:9px 12px; color:#596579; font-size:14px; white-space:nowrap; overflow:hidden; }
+.ws-project-root b { overflow:hidden; text-overflow:ellipsis; }
+.ws-file-tree { flex:1; min-height:0; overflow:auto; padding:3px 7px 12px; }
+.ws-tree-row { width:100%; min-height:29px; display:flex; align-items:center; gap:7px; border:0; border-radius:5px; padding-top:5px; padding-bottom:5px; text-align:left; background:transparent; color:#566174; cursor:pointer; font-size:14px; }
+.ws-tree-row span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ws-tree-row.folder { font-weight:650; }
+.ws-tree-row.folder svg:first-child { color:#8a94a5; flex:0 0 auto; }
+.ws-tree-row.folder svg:nth-child(2) { color:#9b73dc; flex:0 0 auto; }
+.ws-tree-row.file svg { color:#5687b8; flex:0 0 auto; }
+.ws-tree-row:hover { background:#f4f1fc; color:#6d3bc1; }
+.ws-tree-row.active { background:#eee8fb; color:#6533bb; font-weight:700; }
+.ws-sidebar-footer { height:36px; flex:0 0 36px; display:flex; align-items:center; gap:8px; padding:0 13px; color:#818b9c; border-top:1px solid #edf0f4; font-size:13px; }
+.workspace-resizer { position:relative; z-index:2; flex:0 0 7px; width:7px; cursor:col-resize; background:#f1f3f6; border-left:1px solid #e5e7eb; border-right:1px solid #e5e7eb; touch-action:none; }
+.workspace-resizer:after { content:""; position:absolute; width:2px; height:42px; border-radius:4px; background:#c4cbd5; left:2px; top:calc(50% - 21px); }
+.workspace-resizer:hover,.workspace-resizing .workspace-resizer { background:#e9ddff; }
+.workspace-editor { flex:1 1 auto; min-width:0; display:flex; flex-direction:column; background:#fff; overflow:hidden; }
+.ws-editor-header { min-height:48px; flex:0 0 48px; display:flex; align-items:center; justify-content:space-between; gap:8px; padding:0 12px; background:#f8fafc; border-bottom:1px solid #e8ebf0; }
+.ws-editor-tab { align-self:stretch; display:flex; align-items:center; gap:8px; padding:0 12px; color:#7138d5; font-size:14.5px; font-weight:700; border-bottom:2px solid #7c3aed; }
+.ws-editor-actions { display:flex; align-items:center; justify-content:flex-end; flex-wrap:wrap; gap:7px; }
+.ws-action-button,.ws-primary-button,.ws-assistant-toggle { display:inline-flex; align-items:center; justify-content:center; gap:7px; min-height:32px; padding:7px 10px; border:1px solid #e2e6ed; border-radius:8px; background:#fff; color:#586174; font-size:13px; font-weight:650; cursor:pointer; white-space:nowrap; }
+.ws-primary-button { color:#fff; background:#7138d5; border-color:#7138d5; }
+.ws-primary-button:disabled { opacity:.55; cursor:not-allowed; }
+.ws-assistant-toggle { color:#7138d5; border-color:#dfd3fb; background:#f7f3ff; }
+.ws-file-path { min-height:38px; flex:0 0 38px; display:flex; align-items:center; justify-content:space-between; gap:12px; padding:0 14px; color:#778195; background:#fff; border-bottom:1px solid #edf0f4; font-size:13px; }
+.ws-file-path > div { display:flex; align-items:center; gap:8px; min-width:0; }
+.ws-file-path > div span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ws-file-path svg { color:#8755d5; flex:0 0 auto; }
+.ws-file-path > span { padding:4px 7px; border-radius:5px; color:#7d8798; background:#f1f3f7; font-size:12px; }
+.ws-code-area { position:relative; flex:1 1 auto; min-height:0; display:flex; overflow:hidden; background:#fff; }
+.ws-code-input { display:block; width:100%; height:100%; min-height:0; resize:none; outline:0; border:0; padding:18px 20px; color:#242b3a; background:#fff; font:14.5px/1.75 "Cascadia Code","Fira Code",Consolas,monospace; tab-size:2; white-space:pre; overflow:auto; }
+.ws-code-input:read-only { cursor:text; }
+.ws-editor-empty,.ws-empty { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; color:#8992a2; text-align:center; }
+.ws-editor-empty { width:100%; padding:30px; }
+.ws-editor-empty h3 { margin:2px 0 0; color:#344054; font-size:17px; }
+.ws-editor-empty p { max-width:420px; margin:0; color:#8992a2; font-size:14px; line-height:1.6; overflow-wrap:anywhere; }
+.ws-welcome-icon { width:58px; height:58px; display:grid; place-items:center; color:#8150d3; background:#f2ecff; border-radius:16px; }
+.ws-error { color:#bd4b58; }
+.ws-editor-footer { min-height:30px; flex:0 0 30px; display:flex; align-items:center; justify-content:space-between; gap:12px; padding:0 13px; color:#8b94a3; background:#fafbfc; border-top:1px solid #edf0f4; font-size:13px; }
+.workspace-ai { width:320px; min-width:280px; max-width:38%; flex:0 0 320px; display:flex; flex-direction:column; min-height:0; border-left:1px solid #e6e9ef; background:#fff; }
+.ws-ai-header { min-height:58px; flex:0 0 58px; display:flex; align-items:center; gap:10px; padding:8px 12px; border-bottom:1px solid #edf0f4; }
+.ws-ai-icon { width:34px; height:34px; display:grid; place-items:center; border-radius:10px; color:#7c3aed; background:#f2ecff; }
+.ws-ai-header > div:nth-child(2) { flex:1; min-width:0; display:flex; flex-direction:column; gap:3px; }
+.ws-ai-header b { color:#344054; font-size:14px; }
+.ws-ai-header small,.ws-ai-context span { color:#929aaa; font-size:13px; }
+.ws-ai-context { margin:12px; padding:12px; display:flex; flex-direction:column; gap:7px; border:1px solid #e9eaf0; border-radius:9px; background:#fafbfc; }
+.ws-ai-context small { color:#8b70c2; font-size:13px; }
+.ws-ai-context b { color:#354052; font-size:14px; }
+.ws-ai-chat { flex:1; min-height:0; overflow:auto; padding:10px 12px; }
+.ws-ai-welcome { display:flex; flex-direction:column; align-items:center; gap:9px; padding:16px 4px; text-align:center; color:#8251d2; }
+.ws-ai-welcome b { color:#354052; font-size:14.5px; }
+.ws-ai-welcome p { margin:0 0 7px; color:#8b94a3; font-size:13px; line-height:1.6; }
+.ws-ai-welcome > span { align-self:flex-start; color:#7b8494; font-size:13px; font-weight:700; }
+.ws-ai-welcome button { width:100%; min-height:36px; display:flex; align-items:center; gap:8px; padding:8px 10px; border:1px solid #e7e9ef; border-radius:8px; background:#fff; color:#596477; text-align:left; font-size:13px; cursor:pointer; }
+.ws-ai-welcome button:hover { background:#f7f3ff; border-color:#ded1fb; }
+.ws-chat-message { margin:8px 0; padding:10px; border-radius:9px; background:#f4f5f8; color:#465064; font-size:13px; line-height:1.6; overflow-wrap:anywhere; }
+.ws-chat-message.user { margin-left:18px; color:#55319a; background:#f2ecff; }
+.ws-chat-message.assistant { margin-right:8px; }
+.ws-chat-message.error { color:#a43d4a; background:#fff1f2; }
+.ws-chat-message > p { margin:0; white-space:pre-wrap; }
+.ws-edit-card { margin-top:10px; padding:10px; border:1px solid #e1e4eb; border-radius:8px; background:#fff; }
+.ws-edit-card > b { display:block; overflow-wrap:anywhere; }
+.ws-edit-card details { margin:8px 0; }
+.ws-edit-card pre { max-height:180px; overflow:auto; padding:8px; background:#f5f6f8; white-space:pre-wrap; overflow-wrap:anywhere; }
+.ws-ai-input { padding:11px; border-top:1px solid #edf0f4; background:#fff; }
+.ws-ai-input textarea { width:100%; resize:vertical; min-height:76px; padding:10px; border:1px solid #e1e5ec; border-radius:8px; outline:0; color:#344054; background:#fff; font:13px/1.5 inherit; }
+.ws-ai-input textarea:focus,.ws-search:focus-within { border-color:#a98ae8; box-shadow:0 0 0 3px rgba(124,58,237,.08); }
+.ws-ai-input > div { display:flex; justify-content:space-between; align-items:center; gap:8px; margin-top:8px; }
+.ws-ai-input small { color:#9aa2af; font-size:12px; }
+.ws-mobile-explorer { display:none; }
+.ws-spin { animation:ws-spin 1s linear infinite; }
+@keyframes ws-spin { to { transform:rotate(360deg); } }
+body.workspace-is-resizing { cursor:col-resize !important; user-select:none !important; }
+@media (max-width:1100px) {
+  .workspace-ai { width:290px; min-width:260px; flex-basis:290px; }
+}
+@media (max-width:900px) {
+  .workspace-page { padding:16px 10px 24px; }
+  .workspace-main { height:calc(100vh - 270px); min-height:430px; }
+  .workspace-sidebar { position:absolute; z-index:20; top:0; bottom:0; left:0; width:min(82vw,320px) !important; max-width:none; flex-basis:auto; box-shadow:12px 0 28px rgba(20,30,50,.13); transform:translateX(-110%); transition:transform .2s ease; }
+  .workspace-sidebar.mobile-open { transform:translateX(0); }
+  .workspace-main { position:relative; }
+  .workspace-resizer { display:none; }
+  .ws-mobile-explorer { width:32px; height:32px; display:inline-flex; align-items:center; justify-content:center; border:1px solid #e2e6ed; border-radius:8px; background:#fff; color:#647084; }
+  .workspace-ai { position:absolute; z-index:25; top:0; right:0; bottom:0; width:min(88vw,340px); max-width:none; box-shadow:-12px 0 28px rgba(20,30,50,.12); }
+}
+@media (max-width:620px) {
+  .workspace-heading p { font-size:13px; }
+  .workspace-toolbar { padding:0 8px; }
+  .ws-breadcrumb span,.ws-breadcrumb svg:nth-of-type(2) { display:none; }
+  .ws-editor-header { padding:0 7px; }
+  .ws-editor-actions { gap:4px; }
+  .ws-action-button { padding:6px 7px; font-size:13px; }
+  .ws-assistant-toggle { padding:6px 7px; font-size:13px; }
+  .ws-editor-footer { font-size:12px; }
+  .workspace-ai { width:100%; }
+}
+
+
+/* Layout hardening: prevent flex children from reserving intrinsic widths. */
+.workspace-page {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: clip;
+}
+.workspace-shell {
+  display: block;
+  width: 100%;
+  max-width: 1600px;
+  min-width: 0;
+}
+.workspace-main {
+  display: flex !important;
+  flex-flow: row nowrap !important;
+  align-items: stretch;
+  justify-content: flex-start;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+}
+.workspace-main > .workspace-sidebar {
+  display: flex;
+  width: var(--explorer-width, 280px);
+  min-width: 210px;
+  max-width: 520px;
+  flex: 0 0 var(--explorer-width, 280px);
+}
+.workspace-main > .workspace-resizer {
+  display: block;
+  flex: 0 0 7px;
+  width: 7px;
+  min-width: 7px;
+}
+.workspace-main > .workspace-editor {
+  display: flex;
+  flex: 1 1 0% !important;
+  width: 0 !important;
+  min-width: 0 !important;
+  max-width: none !important;
+  height: 100%;
+  overflow: hidden;
+}
+.workspace-main > .workspace-ai {
+  display: flex;
+  flex: 0 0 320px;
+  width: 320px;
+  min-width: 280px;
+  max-width: 38%;
+}
+.workspace-main.no-explorer > .workspace-editor {
+  flex: 1 1 0% !important;
+}
+.workspace-main.with-assistant > .workspace-editor {
+  flex: 1 1 0% !important;
+}
+.workspace-editor, .workspace-sidebar, .workspace-ai, .ws-code-area, .ws-file-tree, .ws-ai-chat {
+  min-height: 0;
+  min-width: 0;
+}
+.ws-code-input {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+@media (max-width: 900px) {
+  .workspace-main {
+    display: flex !important;
+    flex-flow: row nowrap !important;
+    width: 100%;
+  }
+  .workspace-main > .workspace-sidebar {
+    position: absolute;
+    width: min(82vw, 320px) !important;
+    min-width: 0;
+    max-width: none;
+    flex: 0 0 min(82vw, 320px);
+  }
+  .workspace-main > .workspace-resizer { display: none; }
+  .workspace-main > .workspace-editor {
+    flex: 1 1 0% !important;
+    width: 0 !important;
+  }
+  .workspace-main > .workspace-ai {
+    position: absolute;
+    width: min(88vw, 340px);
+    min-width: 0;
+    max-width: none;
+    flex: 0 0 min(88vw, 340px);
+  }
+}
