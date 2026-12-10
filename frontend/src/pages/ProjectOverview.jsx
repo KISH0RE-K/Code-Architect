@@ -1,4 +1,3 @@
-
 import React, { useEffect, useState } from "react";
 import { Link, useParams, useNavigate } from "react-router-dom";
 import {
@@ -14,15 +13,16 @@ import {
   Loader2,
   CheckCircle2,
   Globe,
-  FileCode2
+  FileCode2,
+  Info
 } from "lucide-react";
 
 import { getProjectStatusLabel } from "../constants/projectStatus";
 import PageHeader from "../components/PageHeader";
-import { useApp } from "../context/AppContext";
+import { useApp, isProjectOwner, isSharedWithOthers } from "../context/AppContext";
 import { projectApi, credentialApi } from "../services/api";
-import PushDeployButton, { GitVercelIcon } from "../components/PushDeploy";
 import SharePanel from "../components/SharePanel";
+import TestStatus from "../components/TestStatus";
 
 export default function ProjectOverview() {
   const { id } = useParams();
@@ -40,9 +40,9 @@ export default function ProjectOverview() {
 
   const [credentials, setCredentials] = useState({
     github: false,
-    vercel: false
+    vercel: false,
+    render: false
   });
-
 
   const [downloading, setDownloading] = useState(false);
   const [fileCount, setFileCount] = useState(0);
@@ -87,7 +87,8 @@ export default function ProjectOverview() {
 
         setCredentials({
           github: Boolean(credentialResult?.github),
-          vercel: Boolean(credentialResult?.vercel)
+          vercel: Boolean(credentialResult?.vercel),
+          render: Boolean(credentialResult?.render)
         });
       } catch (error) {
         console.error(
@@ -130,9 +131,9 @@ export default function ProjectOverview() {
     navigate(`/github/manage/${id}`);
   }
 
-  // Navigation only. No Vercel API call or deployment happens here.
+  // Navigation only. No deployment API call happens here.
   function deployToVercel() {
-    navigate(`/vercel/manage/${id}`);
+    navigate(`/deployments/manage/${id}`);
   }
 
   if (!project) {
@@ -236,7 +237,16 @@ export default function ProjectOverview() {
 
   const projectSlug = createSlug(project.name);
   // Collaborators can open the workspace; owner-only actions are hidden.
-  const isOwner = !project.role || project.role === "OWNER";
+  const isOwner = isProjectOwner(project);
+
+  const requestEditAccess = async () => {
+    try {
+      await projectApi.requestEditAccess(project.id);
+      notify("Edit access requested. The owner has been notified.", "success");
+    } catch (error) {
+      notify(error.response?.data?.message || "Unable to send the request.", "error");
+    }
+  };
 
   return (
     <>
@@ -297,7 +307,18 @@ export default function ProjectOverview() {
             </div>
 
             <div className="po-title-actions">
-              {!isOwner && <span className="po-shared-badge">Shared · {project.role === "EDITOR" ? "Editor" : "Viewer"}</span>}
+              {!isOwner && (
+                <span className="po-shared-badge" title={project.ownerEmail || ""}>
+                  Shared · {project.role === "EDITOR" ? "Editor" : "Viewer"}
+                  {project.ownerName ? ` · by ${project.ownerName}` : ""}
+                </span>
+              )}
+              {isSharedWithOthers(project) && (
+                <span className="po-shared-badge outgoing">
+                  Shared with {project.collaboratorCount}{" "}
+                  {project.collaboratorCount === 1 ? "person" : "people"}
+                </span>
+              )}
               {editing ? (
                 <>
                   <button
@@ -366,7 +387,18 @@ export default function ProjectOverview() {
                 rel="noreferrer"
               >
                 <ExternalLink size={14} />
-                Live application
+                Live frontend
+              </a>
+            )}
+
+            {project.renderLiveUrl && (
+              <a
+                href={project.renderLiveUrl}
+                target="_blank"
+                rel="noreferrer"
+              >
+                <ExternalLink size={14} />
+                Live backend
               </a>
             )}
           </div>
@@ -382,15 +414,17 @@ export default function ProjectOverview() {
           </div>
         </section>
 
-        {isOwner && <section className="po-section">
+        <section className="po-section">
           <div className="po-section-heading">
             <h3>Project Actions</h3>
             <p>
-              Download, connect and publish your application.
+              {isOwner
+                ? "Download, connect and publish your application."
+                : "Download the source code of this shared project."}
             </p>
           </div>
 
-          <div className="po-action-grid">
+          <div className={`po-action-grid ${!isOwner ? "po-receiver-grid" : ""}`}>
             {/* DOWNLOAD ZIP */}
             <article className="panel po-action-card">
               <div className="po-action-icon download">
@@ -423,7 +457,73 @@ export default function ProjectOverview() {
               </button>
             </article>
 
-            {/* GITHUB */}
+            {/* RECEIVER: read-only links to the owner's repository and live site */}
+            {!isOwner && <>
+              <article className="panel po-action-card">
+                <div className="po-action-icon github">
+                  <Github size={22} />
+                </div>
+
+                <h3>View Git Repository</h3>
+
+                <p>
+                  {project.githubUrl
+                    ? "Browse the source code on the owner's GitHub repository."
+                    : "The owner has not pushed this project to GitHub yet."}
+                </p>
+
+                {project.githubUrl ? (
+                  <a
+                    className="button primary"
+                    href={project.githubUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    <Github size={14} />
+                    View Git Repo
+                  </a>
+                ) : (
+                  <button className="button primary" disabled>
+                    <Github size={14} />
+                    Not Available
+                  </button>
+                )}
+              </article>
+
+              <article className="panel po-action-card">
+                <div className="po-action-icon preview">
+                  <Globe size={22} />
+                </div>
+
+                <h3>View Live Site</h3>
+
+                <p>
+                  {project.liveUrl || project.renderLiveUrl
+                    ? "Open the deployed application in a new tab."
+                    : "The owner has not deployed this project yet."}
+                </p>
+
+                {project.liveUrl || project.renderLiveUrl ? (
+                  <a
+                    className="button primary"
+                    href={project.liveUrl || project.renderLiveUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    <ExternalLink size={14} />
+                    View Live Site
+                  </a>
+                ) : (
+                  <button className="button primary" disabled>
+                    <Globe size={14} />
+                    Not Deployed
+                  </button>
+                )}
+              </article>
+            </>}
+
+            {/* GITHUB + DEPLOYMENT: owner only (they use the owner's credentials) */}
+            {isOwner && <>
             <article className="panel po-action-card">
               <div className="po-action-icon github">
                 <Github size={22} />
@@ -480,26 +580,29 @@ export default function ProjectOverview() {
               )}
             </article>
 
-            {/* VERCEL */}
+            {/* DEPLOYMENT (VERCEL + RENDER) */}
             <article className="panel po-action-card">
               <div className="po-action-icon vercel">
                 <Rocket size={22} />
               </div>
 
-              <h3>Deploy to Vercel</h3>
+              <h3>Deploy Project</h3>
 
               <p>
-                Open Vercel management to configure and deploy your
-                application{" "}
+                Open deployment management to publish frontend and backend for{" "}
                 <strong>
                   {projectSlug || "project-name"}
                 </strong>.
               </p>
 
               <p className="po-credential-status">
-                {credentials.vercel
-                  ? "Vercel credentials connected"
-                  : "Vercel credentials not configured"}
+                {credentials.vercel && credentials.render
+                  ? "Vercel and Render credentials connected"
+                  : credentials.vercel
+                    ? "Vercel connected · Render not configured"
+                    : credentials.render
+                      ? "Render connected · Vercel not configured"
+                      : "Deployment credentials not configured"}
               </p>
 
               <div className="po-action-buttons">
@@ -509,9 +612,9 @@ export default function ProjectOverview() {
                   onClick={deployToVercel}
                 >
                   <Rocket size={14} />
-                  {project.liveUrl
+                  {project.liveUrl || project.renderLiveUrl
                     ? "Manage Deployment"
-                    : "Deploy to Vercel"}
+                    : "Deploy Project"}
                 </button>
 
                 {project.liveUrl && (
@@ -527,52 +630,38 @@ export default function ProjectOverview() {
                 )}
               </div>
 
-              {!credentials.vercel && (
+              {(!credentials.vercel || !credentials.render) && (
                 <Link
                   to="/settings?highlight=vercel"
                   className="po-settings-link"
                 >
-                  Configure Vercel in Settings
+                  Configure Deployment in Settings
                 </Link>
               )}
             </article>
 
-            {/* PUSH & DEPLOY (replaces Live Preview) */}
-            <article className="panel po-action-card po-push-deploy-card">
-              <div className="po-action-icon push-deploy">
-                <GitVercelIcon size={20} />
-              </div>
-
-              <h3>Push & Deploy</h3>
-
-              <p>
-                Push to the default GitHub branch and deploy it to Vercel in one step.
-              </p>
-
-              <p className="po-credential-status">
-                {credentials.github && credentials.vercel
-                  ? "GitHub and Vercel connected"
-                  : "Requires GitHub and Vercel tokens"}
-              </p>
-
-              <div className="po-action-buttons">
-                <PushDeployButton project={project} />
-
-                {project.liveUrl && (
-                  <a
-                    className="button secondary po-view-action"
-                    href={project.liveUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
-                    <ExternalLink size={14} />
-                    Open Live Site
-                  </a>
-                )}
-              </div>
-            </article>
+            </>}
           </div>
-        </section>}
+
+          {!isOwner && (
+            <p className="po-receiver-note">
+              <Info size={15} />
+              {project.ownerName
+                ? `${project.ownerName} owns this project. `
+                : "This project was shared with you. "}
+              GitHub, deployment, rename and delete are managed by the owner.
+              {project.role === "VIEWER" && (
+                <button type="button" className="button secondary small" style={{ marginLeft: 10 }} onClick={requestEditAccess}>
+                  Request edit access
+                </button>
+              )}
+            </p>
+          )}
+        </section>
+
+        <section className="panel" style={{ padding: 16 }}>
+          <TestStatus projectId={project.id} canRun={isOwner} />
+        </section>
 
         <SharePanel project={project} />
       </div>

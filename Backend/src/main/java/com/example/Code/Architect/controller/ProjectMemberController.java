@@ -30,6 +30,24 @@ public class ProjectMemberController {
                 memberService.invite(projectId, body.get("email"), body.get("role"))));
     }
 
+    @PostMapping("/request-edit")
+    public ResponseEntity<ApiResponse<Void>> requestEdit(@PathVariable Long projectId) {
+        memberService.requestEdit(projectId);
+        return ResponseEntity.ok(ApiResponse.success("Edit access requested", null));
+    }
+
+    @PostMapping("/accept")
+    public ResponseEntity<ApiResponse<Void>> accept(@PathVariable Long projectId) {
+        memberService.accept(projectId);
+        return ResponseEntity.ok(ApiResponse.success("Invitation accepted", null));
+    }
+
+    @PostMapping("/decline")
+    public ResponseEntity<ApiResponse<Void>> decline(@PathVariable Long projectId) {
+        memberService.decline(projectId);
+        return ResponseEntity.ok(ApiResponse.success("Invitation declined", null));
+    }
+
     @PutMapping("/{userId}")
     public ResponseEntity<ApiResponse<List<Map<String, Object>>>> changeRole(
             @PathVariable Long projectId, @PathVariable Long userId, @RequestBody Map<String, String> body) {

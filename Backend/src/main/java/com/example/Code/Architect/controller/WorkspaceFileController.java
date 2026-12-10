@@ -80,8 +80,9 @@ public class WorkspaceFileController {
 
     @PostMapping("/{fileId}/versions/{versionId}/restore")
     public ResponseEntity<ApiResponse<FileContentDTO>> restoreVersion(
-            @PathVariable Long projectId, @PathVariable Long fileId, @PathVariable Long versionId) {
+            @PathVariable Long projectId, @PathVariable Long fileId, @PathVariable Long versionId,
+            @RequestParam(required = false) String expectedVersion) {
         return ResponseEntity.ok(ApiResponse.success("Version restored",
-                workspaceFileService.restoreVersion(projectId, fileId, versionId)));
+                workspaceFileService.restoreVersion(projectId, fileId, versionId, expectedVersion)));
     }
 }

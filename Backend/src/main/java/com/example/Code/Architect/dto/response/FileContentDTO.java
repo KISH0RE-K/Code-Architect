@@ -11,6 +11,7 @@ public class FileContentDTO {
     private String fileType;
     private String content;
     private Instant updatedAt;
+    private String version;
 
     public FileContentDTO() {}
 
@@ -22,6 +23,7 @@ public class FileContentDTO {
         dto.fileType = file.getFileType();
         dto.content = file.getFileContent();
         dto.updatedAt = file.getUpdatedAt();
+        dto.version = com.example.Code.Architect.util.ContentVersion.of(file.getFileContent());
         return dto;
     }
 
@@ -31,4 +33,5 @@ public class FileContentDTO {
     public String getFileType() { return fileType; }
     public String getContent() { return content; }
     public Instant getUpdatedAt() { return updatedAt; }
+    public String getVersion() { return version; }
 }

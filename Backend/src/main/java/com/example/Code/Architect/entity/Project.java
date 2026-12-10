@@ -1,4 +1,3 @@
-
 package com.example.Code.Architect.entity;
 
 import jakarta.persistence.*;
@@ -39,6 +38,38 @@ public class Project {
 
     private String vercelDeploymentId;
 
+    private String vercelProjectName;
+
+    @Column(columnDefinition = "TEXT")
+    private String vercelErrorMessage;
+
+    // Render integration status
+    @Column(length = 30)
+    private String renderStatus = ProjectStatus.RENDER_NOT_DEPLOYED;
+
+    @Column(length = 120)
+    private String renderServiceId;
+
+    @Column(length = 120)
+    private String renderServiceName;
+
+    @Column(length = 120)
+    private String renderDeploymentId;
+
+    private String renderLiveUrl;
+
+    @Column(length = 120)
+    private String renderBranch;
+
+    @Column(length = 80)
+    private String renderCommitSha;
+
+    @Column(length = 64)
+    private String renderDeployedAt;
+
+    @Column(columnDefinition = "TEXT")
+    private String renderErrorMessage;
+
     // Generation tracking
     private Integer generationProgress = 0;
 
@@ -62,6 +93,9 @@ public class Project {
 
     private Instant updatedAt = Instant.now();
 
+    // Set when the owner moves the project to trash; null = active.
+    private Instant deletedAt;
+
     public Project() {
     }
 
@@ -73,6 +107,7 @@ public class Project {
         this.status = ProjectStatus.PENDING;
         this.githubStatus = ProjectStatus.GITHUB_NOT_CONNECTED;
         this.vercelStatus = ProjectStatus.VERCEL_NOT_DEPLOYED;
+        this.renderStatus = ProjectStatus.RENDER_NOT_DEPLOYED;
     }
 
     @PrePersist
@@ -213,6 +248,96 @@ public class Project {
         this.vercelDeploymentId = vercelDeploymentId;
     }
 
+    public String getVercelProjectName() {
+        return vercelProjectName;
+    }
+
+    public void setVercelProjectName(String vercelProjectName) {
+        this.vercelProjectName = vercelProjectName;
+    }
+
+    public String getVercelErrorMessage() {
+        return vercelErrorMessage;
+    }
+
+    public void setVercelErrorMessage(String vercelErrorMessage) {
+        this.vercelErrorMessage = vercelErrorMessage;
+    }
+
+    public String getRenderStatus() {
+        return (renderStatus == null || renderStatus.isBlank())
+                ? ProjectStatus.RENDER_NOT_DEPLOYED
+                : renderStatus;
+    }
+
+    public void setRenderStatus(String renderStatus) {
+        this.renderStatus = renderStatus;
+    }
+
+    public String getRenderServiceId() {
+        return renderServiceId;
+    }
+
+    public void setRenderServiceId(String renderServiceId) {
+        this.renderServiceId = renderServiceId;
+    }
+
+    public String getRenderServiceName() {
+        return renderServiceName;
+    }
+
+    public void setRenderServiceName(String renderServiceName) {
+        this.renderServiceName = renderServiceName;
+    }
+
+    public String getRenderDeploymentId() {
+        return renderDeploymentId;
+    }
+
+    public void setRenderDeploymentId(String renderDeploymentId) {
+        this.renderDeploymentId = renderDeploymentId;
+    }
+
+    public String getRenderLiveUrl() {
+        return renderLiveUrl;
+    }
+
+    public void setRenderLiveUrl(String renderLiveUrl) {
+        this.renderLiveUrl = renderLiveUrl;
+    }
+
+    public String getRenderBranch() {
+        return renderBranch;
+    }
+
+    public void setRenderBranch(String renderBranch) {
+        this.renderBranch = renderBranch;
+    }
+
+    public String getRenderCommitSha() {
+        return renderCommitSha;
+    }
+
+    public void setRenderCommitSha(String renderCommitSha) {
+        this.renderCommitSha = renderCommitSha;
+    }
+
+    public String getRenderDeployedAt() {
+        return renderDeployedAt;
+    }
+
+    public void setRenderDeployedAt(String renderDeployedAt) {
+        this.renderDeployedAt = renderDeployedAt;
+    }
+
+    public String getRenderErrorMessage() {
+        return renderErrorMessage;
+    }
+
+    public void setRenderErrorMessage(String renderErrorMessage) {
+        this.renderErrorMessage = renderErrorMessage;
+    }
+
     public Integer getGenerationProgress() {
         return generationProgress;
     }
@@ -275,6 +400,14 @@ public class Project {
 
     public void setCreatedAt(Instant createdAt) {
         this.createdAt = createdAt;
+    }
+
+    public Instant getDeletedAt() {
+        return deletedAt;
+    }
+
+    public void setDeletedAt(Instant deletedAt) {
+        this.deletedAt = deletedAt;
     }
 
     public Instant getUpdatedAt() {

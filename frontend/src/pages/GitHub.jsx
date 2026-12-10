@@ -97,7 +97,8 @@ const getInitialView = () => {
 };
 
 export default function GitHub() {
-  const { projects = [], notify } = useApp();
+  // Only the user's own projects: shared projects use the owner's GitHub.
+  const { ownedProjects: projects = [], notify } = useApp();
   const navigate = useNavigate();
 
   const [connected, setConnected] = useState(false);

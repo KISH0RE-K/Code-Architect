@@ -22,5 +22,9 @@ public interface WorkspaceFileService {
 
     String getVersionContent(Long projectId, Long fileId, Long versionId);
 
-    FileContentDTO restoreVersion(Long projectId, Long fileId, Long versionId);
+    FileContentDTO restoreVersion(Long projectId, Long fileId, Long versionId, String expectedVersion);
+
+    default FileContentDTO restoreVersion(Long projectId, Long fileId, Long versionId) {
+        return restoreVersion(projectId, fileId, versionId, null);
+    }
 }

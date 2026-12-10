@@ -1,9 +1,7 @@
-
 import React, {
   useCallback,
   useEffect,
   useMemo,
-  useRef,
   useState
 } from "react";
 
@@ -22,7 +20,9 @@ import {
   ChevronLeft,
   ChevronRight,
   FolderGit2,
-  RefreshCw
+  RefreshCw,
+  Server,
+  Database
 } from "lucide-react";
 
 import { useNavigate } from "react-router-dom";
@@ -37,15 +37,13 @@ import {
 
 import "./GitHubPages.css";
 
-const POLL_INTERVAL_MS = 4000;
-const POLL_MAX_ATTEMPTS = 60;
 const VIEW_STORAGE_KEY = "vercelViewMode";
 
 const getErrorMessage = error =>
   error?.response?.data?.message ||
   error?.response?.data?.error ||
   error?.message ||
-  "Vercel request failed.";
+  "Deployment request failed.";
 
 const getResponseData = response =>
   response?.data?.data ||
@@ -73,6 +71,10 @@ const isGeneratedProject = project =>
 const isDeployedProject = project =>
   normalizeStatus(project?.vercelStatus) === "DEPLOYED" &&
   Boolean(project?.liveUrl || project?.vercelDeploymentUrl);
+
+const isRenderDeployed = project =>
+  normalizeStatus(project?.renderStatus) === "DEPLOYED" &&
+  Boolean(project?.renderLiveUrl);
 
 const getProjectDate = project => {
   const date = new Date(
@@ -130,8 +132,9 @@ function getLiveUrl(value) {
 export default function Vercel() {
   const navigate = useNavigate();
 
+  // Only the user's own projects: shared projects use the owner's deployment credentials.
   const {
-    projects,
+    ownedProjects: projects,
     setProjects,
     notify
   } = useApp();
@@ -144,6 +147,20 @@ export default function Vercel() {
   const [savingToken, setSavingToken] = useState(false);
   const [showTokenForm, setShowTokenForm] = useState(false);
 
+  // Render connection
+  const [renderConnected, setRenderConnected] = useState(false);
+  const [renderApiKey, setRenderApiKey] = useState("");
+  const [savingRenderKey, setSavingRenderKey] = useState(false);
+  const [showRenderForm, setShowRenderForm] = useState(false);
+
+  // Optional TiDB Cloud runtime config (passed directly to Render; never saved to Git)
+  const [showDbConfig, setShowDbConfig] = useState(false);
+  const [dbConfig, setDbConfig] = useState({
+    dbUrl: "",
+    dbUsername: "",
+    dbPassword: ""
+  });
+
   // Project browsing
   const [searchTerm, setSearchTerm] = useState("");
   const [sortBy, setSortBy] = useState("newest");
@@ -153,8 +170,6 @@ export default function Vercel() {
 
   // Deployment execution (per project)
   const [deployingId, setDeployingId] = useState(null);
-
-  const pollTimer = useRef(null);
 
   // Only generated projects
   const generatedProjects = useMemo(
@@ -166,7 +181,6 @@ export default function Vercel() {
 
   // Search and sorting
   const filteredProjects = useMemo(() => {
-
     const query = searchTerm.trim().toLowerCase();
 
     return [...generatedProjects]
@@ -180,7 +194,6 @@ export default function Vercel() {
           .includes(query)
       )
       .sort((a, b) => {
-
         if (sortBy === "name") {
           return String(a.name || "").localeCompare(
             String(b.name || "")
@@ -191,11 +204,8 @@ export default function Vercel() {
           return getCreatedDate(a) - getCreatedDate(b);
         }
 
-        // Recently Updated
         return getProjectDate(b) - getProjectDate(a);
-
       });
-
   }, [generatedProjects, searchTerm, sortBy]);
 
   const PAGE_SIZE = resolvePageSize(pageSizeSetting, filteredProjects.length);
@@ -213,7 +223,6 @@ export default function Vercel() {
     safePage * PAGE_SIZE
   );
 
-
   // Persist Grid/List selection
   const handleViewChange = mode => {
     if (mode !== "grid" && mode !== "list") return;
@@ -223,7 +232,7 @@ export default function Vercel() {
     try {
       localStorage.setItem(VIEW_STORAGE_KEY, mode);
     } catch (error) {
-      console.error("Unable to save Vercel view preference:", error);
+      console.error("Unable to save Deployment view preference:", error);
     }
   };
 
@@ -231,18 +240,6 @@ export default function Vercel() {
   useEffect(() => {
     setCurrentPage(1);
   }, [searchTerm, sortBy]);
-
-  // Stop deployment polling
-  const stopPolling = useCallback(() => {
-    if (pollTimer.current) {
-      clearTimeout(pollTimer.current);
-      pollTimer.current = null;
-    }
-  }, []);
-
-  useEffect(() => {
-    return () => stopPolling();
-  }, [stopPolling]);
 
   // Update project integration information
   const updateProjectIntegration = useCallback(
@@ -258,9 +255,8 @@ export default function Vercel() {
     [setProjects]
   );
 
-  // Vercel connection status
+  // Check Vercel & Render connection status
   const loadStatus = useCallback(async () => {
-
     setChecking(true);
 
     try {
@@ -268,15 +264,14 @@ export default function Vercel() {
       const result = getResponseData(response);
 
       setConnected(Boolean(result?.vercel));
-
+      setRenderConnected(Boolean(result?.render));
     } catch (error) {
-      console.error("Vercel connection error:", error);
+      console.error("Deployment connection error:", error);
       setConnected(false);
-
+      setRenderConnected(false);
     } finally {
       setChecking(false);
     }
-
   }, []);
 
   useEffect(() => {
@@ -285,7 +280,6 @@ export default function Vercel() {
 
   // Save Vercel token
   async function saveToken(event) {
-
     event.preventDefault();
 
     if (!token.trim()) {
@@ -296,7 +290,6 @@ export default function Vercel() {
     setSavingToken(true);
 
     try {
-
       const response = await credentialApi.save({
         vercelToken: token.trim()
       });
@@ -308,83 +301,48 @@ export default function Vercel() {
       setShowTokenForm(false);
 
       notify("Vercel token saved securely.");
-
       await loadStatus();
-
     } catch (error) {
       notify(getErrorMessage(error));
-
     } finally {
       setSavingToken(false);
     }
   }
 
-  // Poll deployment status
-  // Poll deployment status
-const pollStatus = useCallback(
-  (deploymentId, id, attempt = 1) => {
-    stopPolling();
+  // Save & verify Render API key
+  async function saveRenderKey(event) {
+    event.preventDefault();
 
-    pollTimer.current = setTimeout(async () => {
-      try {
-        const response = await integrationApi.deploymentStatus(
-          id,
-          { deploymentId }
-        );
+    if (!renderApiKey.trim()) {
+      notify("Enter your Render API key.");
+      return;
+    }
 
-        const result = getResponseData(response);
+    setSavingRenderKey(true);
 
-        const state = normalizeStatus(result?.readyState);
+    try {
+      const response = await credentialApi.save({
+        renderApiKey: renderApiKey.trim()
+      });
 
-        if (state === "READY") {
-          const liveUrl = getLiveUrl(result?.deploymentUrl);
+      const result = getResponseData(response);
 
-          updateProjectIntegration(id, {
-            vercelStatus: "DEPLOYED",
-            ...(liveUrl ? { liveUrl } : {})
-          });
+      setRenderConnected(Boolean(result?.render));
+      setRenderApiKey("");
+      setShowRenderForm(false);
 
-          notify("Deployment is live.");
-          pollTimer.current = null;
-          return;
-        }
+      notify("Render API key verified and saved securely.");
+      await loadStatus();
+    } catch (error) {
+      notify(getErrorMessage(error));
+    } finally {
+      setSavingRenderKey(false);
+    }
+  }
 
-        if (["ERROR", "CANCELED", "CANCELLED"].includes(state)) {
-          updateProjectIntegration(id, {
-            vercelStatus: "FAILED"
-          });
-
-          notify("Vercel deployment failed. Check deployment logs.");
-          pollTimer.current = null;
-          return;
-        }
-
-        if (attempt < POLL_MAX_ATTEMPTS) {
-          pollStatus(deploymentId, id, attempt + 1);
-        } else {
-          pollTimer.current = null;
-          notify("Deployment is taking longer than expected. Check Vercel.");
-        }
-      } catch (error) {
-        console.error("Deployment polling error:", error);
-
-        if (attempt < POLL_MAX_ATTEMPTS) {
-          pollStatus(deploymentId, id, attempt + 1);
-        } else {
-          pollTimer.current = null;
-          notify("Could not retrieve deployment status.");
-        }
-      }
-    }, POLL_INTERVAL_MS);
-  },
-  [stopPolling, updateProjectIntegration, notify]
-);
-
-  // The project card only opens the management page.
-  // Deployment is started explicitly by the user from ManageVercel.
   function openManageDeployment(project) {
-    if (!connected) {
-      notify("Connect your Vercel account first.");
+    if (!connected && !renderConnected) {
+      notify("Connect Vercel or Render first.");
       setShowTokenForm(true);
       return;
     }
@@ -394,7 +352,7 @@ const pollStatus = useCallback(
       return;
     }
 
-    navigate(`/vercel/manage/${project.id}`, {
+    navigate(`/deployments/manage/${project.id}`, {
       state: {
         projectId: project.id,
         projectName: project.name
@@ -402,182 +360,502 @@ const pollStatus = useCallback(
     });
   }
 
+  async function deployProjectNow(project) {
+    if (!connected && !renderConnected) {
+      notify("Connect Vercel or Render first.");
+      setShowTokenForm(true);
+      return;
+    }
+
+    if (!project?.id || !isGeneratedProject(project)) {
+      notify("Select a successfully generated project.");
+      return;
+    }
+
+    setDeployingId(project.id);
+
+    try {
+      const payload = { production: true };
+      if (dbConfig.dbUrl.trim()) payload.dbUrl = dbConfig.dbUrl.trim();
+      if (dbConfig.dbUsername.trim()) payload.dbUsername = dbConfig.dbUsername.trim();
+      if (dbConfig.dbPassword) payload.dbPassword = dbConfig.dbPassword;
+
+      const response = await integrationApi.deployAll(project.id, payload);
+      const result = getResponseData(response);
+
+      const updates = {};
+      if (result?.vercelSuccess && result?.vercel) {
+        const ready = normalizeStatus(result.vercel.readyState);
+        updates.vercelStatus = ready === "READY" ? "DEPLOYED" : "DEPLOYING";
+        if (result.vercel.deploymentId) updates.vercelDeploymentId = result.vercel.deploymentId;
+        if (result.vercel.deploymentUrl) updates.liveUrl = getLiveUrl(result.vercel.deploymentUrl);
+        updates.vercelErrorMessage = null;
+      } else if (result?.vercelError) {
+        updates.vercelStatus = "FAILED";
+        updates.vercelErrorMessage = result.vercelError;
+      }
+
+      if (result?.renderSuccess && result?.render) {
+        updates.renderStatus = result.render.status || "DEPLOYING";
+        if (result.render.serviceId) updates.renderServiceId = result.render.serviceId;
+        if (result.render.serviceName) updates.renderServiceName = result.render.serviceName;
+        if (result.render.deploymentId) updates.renderDeploymentId = result.render.deploymentId;
+        if (result.render.deploymentUrl) updates.renderLiveUrl = result.render.deploymentUrl;
+        if (result.render.branch) updates.renderBranch = result.render.branch;
+        updates.renderErrorMessage = null;
+      } else if (result?.renderError) {
+        updates.renderStatus = "FAILED";
+        updates.renderErrorMessage = result.renderError;
+      }
+
+      updateProjectIntegration(project.id, updates);
+
+      if (result?.vercelSuccess && result?.renderSuccess) {
+        notify("Frontend (Vercel) and Backend (Render) deployments started.");
+      } else if (result?.vercelSuccess || result?.renderSuccess) {
+        notify("Partial deployment started — check Manage Deployment for details.");
+      } else {
+        notify(result?.vercelError || result?.renderError || "Deployments could not be started.");
+      }
+
+      navigate(`/deployments/manage/${project.id}`, {
+        state: {
+          projectId: project.id,
+          projectName: project.name,
+          deployResult: result
+        }
+      });
+    } catch (error) {
+      notify(getErrorMessage(error));
+    } finally {
+      setDeployingId(null);
+    }
+  }
+
   return (
     <div className="github-page vercel-page">
 
       <PageHeader
-        title="Vercel Deployment"
-        description="Manage and deploy your generated applications to Vercel."
+        title="Deployment"
+        description="Connect Vercel and Render to deploy generated frontend and backend apps together."
       />
 
-      {/* Vercel Account */}
-      <section className="github-account-card">
+      {/* Vercel + Render Account Cards */}
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))",
+          gap: 16
+        }}
+      >
+        {/* Vercel Account */}
+        <section className="github-account-card">
 
-        <div className="github-account-main">
+          <div className="github-account-main">
 
-          <div className="github-account-icon">
-            <Rocket size={25} />
-          </div>
-
-          <div className="github-account-details">
-
-            <span className="github-eyebrow">
-              VERCEL ACCOUNT
-            </span>
-
-            <h2>Vercel Account & Token Management</h2>
-
-            <p>
-              Connect your Vercel account to deploy your
-              generated frontend applications.
-            </p>
-
-            <div className="github-connection-line">
-
-              {checking ? (
-                <>
-                  <Loader2
-                    size={14}
-                    className="github-spin"
-                  />
-                  Checking connection...
-                </>
-              ) : connected ? (
-                <>
-                  <CheckCircle2 size={15} />
-                  Your Vercel account is connected successfully.
-                </>
-              ) : (
-                <>
-                  <AlertCircle size={15} />
-                  Vercel account is not connected.
-                </>
-              )}
-
+            <div className="github-account-icon">
+              <Rocket size={25} />
             </div>
 
-          </div>
-        </div>
+            <div className="github-account-details">
 
-        <div className="github-account-actions">
+              <span className="github-eyebrow">
+                VERCEL ACCOUNT
+              </span>
 
-          {connected && (
-            <div className="github-saved-token">
+              <h2>Vercel Account &amp; Token Management</h2>
 
-              <ShieldCheck size={17} />
+              <p>
+                Connect your Vercel account to deploy your
+                generated frontend applications.
+              </p>
 
-              <div>
-                <b>Token saved securely</b>
-                <small>
-                  Your token is encrypted on the server.
-                </small>
+              <div className="github-connection-line">
+
+                {checking ? (
+                  <>
+                    <Loader2
+                      size={14}
+                      className="github-spin"
+                    />
+                    Checking connection...
+                  </>
+                ) : connected ? (
+                  <>
+                    <CheckCircle2 size={15} />
+                    Your Vercel account is connected successfully.
+                  </>
+                ) : (
+                  <>
+                    <AlertCircle size={15} />
+                    Vercel account is not connected.
+                  </>
+                )}
+
               </div>
 
-              <span>••••••••••••••••</span>
-
             </div>
-          )}
-
-          <div className="github-account-buttons">
-
-            <button
-              type="button"
-              className="github-button github-button-primary"
-              onClick={() =>
-                setShowTokenForm(value => !value)
-              }
-            >
-              <KeyRound size={15} />
-              {connected ? "Update Token" : "Connect Vercel"}
-            </button>
-
-            <button
-              type="button"
-              className="github-button github-button-outline"
-              onClick={loadStatus}
-              disabled={checking}
-            >
-              <RefreshCw
-                size={15}
-                className={checking ? "github-spin" : ""}
-              />
-              Refresh Status
-            </button>
-
           </div>
-        </div>
 
-        {showTokenForm && (
-          <form
-            className="github-token-form"
-            onSubmit={saveToken}
-          >
+          <div className="github-account-actions">
 
-            <h3>
-              {connected
-                ? "Update Vercel Access Token"
-                : "Connect Your Vercel Account"}
-            </h3>
+            {connected && (
+              <div className="github-saved-token">
 
-            <p>
-              Enter your Vercel personal access token.
-              It will be stored securely on the backend.
-            </p>
+                <ShieldCheck size={17} />
 
-            <label htmlFor="vercel-token">
-              Vercel Access Token
-            </label>
+                <div>
+                  <b>Token saved securely</b>
+                  <small>
+                    Your token is encrypted on the server.
+                  </small>
+                </div>
 
-            <input
-              id="vercel-token"
-              type="password"
-              autoComplete="new-password"
-              placeholder="Enter your Vercel token"
-              value={token}
-              onChange={event =>
-                setToken(event.target.value)
-              }
-              required
-            />
+                <span>••••••••••••••••</span>
 
-            <div className="github-token-actions">
+              </div>
+            )}
+
+            <div className="github-account-buttons">
+
+              <button
+                type="button"
+                className="github-button github-button-primary"
+                onClick={() =>
+                  setShowTokenForm(value => !value)
+                }
+              >
+                <KeyRound size={15} />
+                {connected ? "Update Token" : "Connect Vercel"}
+              </button>
 
               <button
                 type="button"
                 className="github-button github-button-outline"
-                onClick={() => {
-                  setShowTokenForm(false);
-                  setToken("");
-                }}
+                onClick={loadStatus}
+                disabled={checking}
               >
-                Cancel
-              </button>
-
-              <button
-                type="submit"
-                className="github-button github-button-primary"
-                disabled={savingToken}
-              >
-                {savingToken ? (
-                  <>
-                    <Loader2
-                      size={15}
-                      className="github-spin"
-                    />
-                    Saving...
-                  </>
-                ) : (
-                  <>
-                    <ShieldCheck size={15} />
-                    Save Token
-                  </>
-                )}
+                <RefreshCw
+                  size={15}
+                  className={checking ? "github-spin" : ""}
+                />
+                Refresh Status
               </button>
 
             </div>
-          </form>
-        )}
+          </div>
 
+          {showTokenForm && (
+            <form
+              className="github-token-form"
+              onSubmit={saveToken}
+            >
+
+              <h3>
+                {connected
+                  ? "Update Vercel Access Token"
+                  : "Connect Your Vercel Account"}
+              </h3>
+
+              <p>
+                Enter your Vercel personal access token.
+                It will be stored securely on the backend.
+              </p>
+
+              <label htmlFor="vercel-token">
+                Vercel Access Token
+              </label>
+
+              <input
+                id="vercel-token"
+                type="password"
+                autoComplete="new-password"
+                placeholder="Enter your Vercel token"
+                value={token}
+                onChange={event =>
+                  setToken(event.target.value)
+                }
+                required
+              />
+
+              <div className="github-token-actions">
+
+                <button
+                  type="button"
+                  className="github-button github-button-outline"
+                  onClick={() => {
+                    setShowTokenForm(false);
+                    setToken("");
+                  }}
+                >
+                  Cancel
+                </button>
+
+                <button
+                  type="submit"
+                  className="github-button github-button-primary"
+                  disabled={savingToken}
+                >
+                  {savingToken ? (
+                    <>
+                      <Loader2
+                        size={15}
+                        className="github-spin"
+                      />
+                      Saving...
+                    </>
+                  ) : (
+                    <>
+                      <ShieldCheck size={15} />
+                      Save Token
+                    </>
+                  )}
+                </button>
+
+              </div>
+            </form>
+          )}
+
+        </section>
+
+        {/* Render Account */}
+        <section className="github-account-card">
+
+          <div className="github-account-main">
+
+            <div className="github-account-icon">
+              <Server size={25} />
+            </div>
+
+            <div className="github-account-details">
+
+              <span className="github-eyebrow">
+                RENDER ACCOUNT
+              </span>
+
+              <h2>Render API Key &amp; Backend Deploy</h2>
+
+              <p>
+                Connect your Render account to deploy generated backend services automatically.
+              </p>
+
+              <div className="github-connection-line">
+
+                {checking ? (
+                  <>
+                    <Loader2
+                      size={14}
+                      className="github-spin"
+                    />
+                    Checking connection...
+                  </>
+                ) : renderConnected ? (
+                  <>
+                    <CheckCircle2 size={15} />
+                    Your Render account is connected successfully.
+                  </>
+                ) : (
+                  <>
+                    <AlertCircle size={15} />
+                    Render account is not connected.
+                  </>
+                )}
+
+              </div>
+
+            </div>
+          </div>
+
+          <div className="github-account-actions">
+
+            {renderConnected && (
+              <div className="github-saved-token">
+
+                <ShieldCheck size={17} />
+
+                <div>
+                  <b>API key saved securely</b>
+                  <small>
+                    Your Render API key is encrypted on the server.
+                  </small>
+                </div>
+
+                <span>••••••••••••••••</span>
+
+              </div>
+            )}
+
+            <div className="github-account-buttons">
+
+              <button
+                type="button"
+                className="github-button github-button-primary"
+                onClick={() =>
+                  setShowRenderForm(value => !value)
+                }
+              >
+                <KeyRound size={15} />
+                {renderConnected ? "Update API Key" : "Connect Render"}
+              </button>
+
+              <button
+                type="button"
+                className="github-button github-button-outline"
+                onClick={loadStatus}
+                disabled={checking}
+              >
+                <RefreshCw
+                  size={15}
+                  className={checking ? "github-spin" : ""}
+                />
+                Refresh Status
+              </button>
+
+            </div>
+          </div>
+
+          {showRenderForm && (
+            <form
+              className="github-token-form"
+              onSubmit={saveRenderKey}
+            >
+
+              <h3>
+                {renderConnected
+                  ? "Update Render API Key"
+                  : "Connect Your Render Account"}
+              </h3>
+
+              <p>
+                Enter your Render API key from Account Settings.
+                It will be verified and encrypted on the backend.
+              </p>
+
+              <label htmlFor="render-api-key">
+                Render API Key
+              </label>
+
+              <input
+                id="render-api-key"
+                type="password"
+                autoComplete="new-password"
+                placeholder="rnd_..."
+                value={renderApiKey}
+                onChange={event =>
+                  setRenderApiKey(event.target.value)
+                }
+                required
+              />
+
+              <div className="github-token-actions">
+
+                <button
+                  type="button"
+                  className="github-button github-button-outline"
+                  onClick={() => {
+                    setShowRenderForm(false);
+                    setRenderApiKey("");
+                  }}
+                >
+                  Cancel
+                </button>
+
+                <button
+                  type="submit"
+                  className="github-button github-button-primary"
+                  disabled={savingRenderKey}
+                >
+                  {savingRenderKey ? (
+                    <>
+                      <Loader2
+                        size={15}
+                        className="github-spin"
+                      />
+                      Verifying...
+                    </>
+                  ) : (
+                    <>
+                      <ShieldCheck size={15} />
+                      Save Key
+                    </>
+                  )}
+                </button>
+
+              </div>
+            </form>
+          )}
+
+        </section>
+
+      </div>
+
+      {/* Optional TiDB Cloud Database Config for Backend Deploy */}
+      <section className="github-account-card">
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 12,
+            flexWrap: "wrap"
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <Database size={18} />
+            <div>
+              <b>TiDB Cloud Database Settings (Optional)</b>
+              <p style={{ margin: 0, fontSize: 13 }}>
+                Pass DB_URL, DB_USERNAME, and DB_PASSWORD directly to Render without committing secrets.
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            className="github-button github-button-outline"
+            onClick={() => setShowDbConfig(value => !value)}
+          >
+            {showDbConfig ? "Hide DB Settings" : "Configure TiDB Cloud"}
+          </button>
+        </div>
+
+        {showDbConfig && (
+          <div className="github-token-form" style={{ marginTop: 14 }}>
+            <label htmlFor="tidb-url">DB_URL (TiDB Cloud JDBC URL)</label>
+            <input
+              id="tidb-url"
+              type="text"
+              placeholder="jdbc:mysql://gateway01....prod.aws.tidbcloud.com:4000/mydb?sslMode=VERIFY_IDENTITY"
+              value={dbConfig.dbUrl}
+              onChange={event =>
+                setDbConfig(cur => ({ ...cur, dbUrl: event.target.value }))
+              }
+            />
+
+            <label htmlFor="tidb-user" style={{ marginTop: 10 }}>DB_USERNAME</label>
+            <input
+              id="tidb-user"
+              type="text"
+              placeholder="TiDB username"
+              value={dbConfig.dbUsername}
+              onChange={event =>
+                setDbConfig(cur => ({ ...cur, dbUsername: event.target.value }))
+              }
+            />
+
+            <label htmlFor="tidb-pass" style={{ marginTop: 10 }}>DB_PASSWORD</label>
+            <input
+              id="tidb-pass"
+              type="password"
+              autoComplete="new-password"
+              placeholder="TiDB password"
+              value={dbConfig.dbPassword}
+              onChange={event =>
+                setDbConfig(cur => ({ ...cur, dbPassword: event.target.value }))
+              }
+            />
+          </div>
+        )}
       </section>
 
       {/* Project Management */}
@@ -664,10 +942,10 @@ const pollStatus = useCallback(
                 <option value="name">Name A–Z</option>
               </select>
 
-        <PageSizeSelect
-          value={pageSizeSetting}
-          onChange={value => { setPageSizeSetting(value); setCurrentPage(1); }}
-        />
+              <PageSizeSelect
+                value={pageSizeSetting}
+                onChange={value => { setPageSizeSetting(value); setCurrentPage(1); }}
+              />
 
               {/* Original icon-based Grid/List UI */}
               <div
@@ -740,22 +1018,23 @@ const pollStatus = useCallback(
               >
 
                 {paginatedProjects.map(project => {
-
                   const deployed = isDeployedProject(project);
+                  const renderDeployed = isRenderDeployed(project);
 
                   const liveUrl =
                     project.liveUrl ||
                     (project.vercelDeploymentUrl || "");
+                  const backendUrl = project.renderLiveUrl || "";
 
                   const statusLabel =
                     getDeploymentLabel(project);
+                  const busy = deployingId === project.id;
 
                   return (
-
                     <article
-  className="github-project-card vercel-project-card"
-  key={project.id}
->
+                      className="github-project-card vercel-project-card"
+                      key={project.id}
+                    >
                       <div className="github-project-icon">
                         <Globe size={21} />
                       </div>
@@ -776,8 +1055,21 @@ const pollStatus = useCallback(
                             }`}
                           >
                             <i />
-                            {statusLabel}
+                            Frontend: {statusLabel}
                           </span>
+
+                          {project.renderStatus && project.renderStatus !== "NOT_DEPLOYED" && (
+                            <span
+                              className={`github-status ${
+                                renderDeployed
+                                  ? "github-status-connected"
+                                  : "github-status-pending"
+                              }`}
+                            >
+                              <i />
+                              Backend: {project.renderStatus}
+                            </span>
+                          )}
 
                         </div>
 
@@ -792,8 +1084,9 @@ const pollStatus = useCallback(
 
                           <span>
                             {liveUrl
-                              ? liveUrl.replace(/^https?:\/\//, "")
-                              : "Ready for Vercel deployment"}
+                              ? `FE: ${liveUrl.replace(/^https?:\/\//, "")}`
+                              : "Ready for Vercel & Render deployment"}
+                            {backendUrl ? ` · BE: ${backendUrl.replace(/^https?:\/\//, "")}` : ""}
                           </span>
 
                         </div>
@@ -801,21 +1094,17 @@ const pollStatus = useCallback(
                       </div>
 
                       <div className="github-project-actions">
+                        
+
                         <button
                           type="button"
-                          className="github-button github-button-primary"
+                          className="github-button github-button-outline"
                           onClick={() => openManageDeployment(project)}
-                          disabled={!connected}
+                          disabled={!connected && !renderConnected}
                         >
-                          <Rocket size={15} />
-                          {normalizeStatus(project.vercelStatus) === "DEPLOYED"
-                            ? "Manage Deployment"
-                            : normalizeStatus(project.vercelStatus) === "DEPLOYING"
-                              ? "View Deployment"
-                              : normalizeStatus(project.vercelStatus) === "FAILED"
-                                ? "Retry Deployment"
-                                : "Deploy Project"}
+                          Manage Deployment
                         </button>
+
                         {deployed && liveUrl && (
                           <a
                             className="github-button github-button-outline"
@@ -830,7 +1119,6 @@ const pollStatus = useCallback(
                       </div>
 
                     </article>
-
                   );
                 })}
 
@@ -902,10 +1190,10 @@ const pollStatus = useCallback(
         <ShieldCheck size={18} />
 
         <div>
-          <b>Your Vercel credentials are protected</b>
+          <b>Your deployment credentials are protected</b>
 
           <p>
-            Vercel tokens are stored encrypted on the backend.
+            Vercel and Render tokens remain encrypted on the backend.
             Never commit tokens or environment secrets to
             generated repositories.
           </p>

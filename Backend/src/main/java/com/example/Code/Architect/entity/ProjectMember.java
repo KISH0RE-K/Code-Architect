@@ -27,6 +27,13 @@ public class ProjectMember {
 
     private Instant createdAt = Instant.now();
 
+    public static final String PENDING = "PENDING";
+    public static final String ACCEPTED = "ACCEPTED";
+
+    // Existing rows default to ACCEPTED so current shares keep working.
+    @Column(nullable = false, length = 10, columnDefinition = "varchar(10) not null default 'ACCEPTED'")
+    private String status = ACCEPTED;
+
     public Long getId() { return id; }
     public Long getProjectId() { return projectId; }
     public void setProjectId(Long projectId) { this.projectId = projectId; }
@@ -35,4 +42,12 @@ public class ProjectMember {
     public String getRole() { return role; }
     public void setRole(String role) { this.role = role; }
     public Instant getCreatedAt() { return createdAt; }
+    @Column(name = "edit_requested", nullable = false, columnDefinition = "boolean not null default false")
+    private boolean editRequested = false;
+
+    public boolean isEditRequested() { return editRequested; }
+    public void setEditRequested(boolean editRequested) { this.editRequested = editRequested; }
+
+    public String getStatus() { return status; }
+    public void setStatus(String status) { this.status = status; }
 }

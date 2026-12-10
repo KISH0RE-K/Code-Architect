@@ -12,10 +12,27 @@ public interface VercelIntegrationService {
             VercelDeployRequest request
     );
 
+    VercelDeploymentResponse deployForUser(
+            Long userId,
+            Long projectId,
+            VercelDeployRequest request,
+            String backendApiUrl
+    );
+    /** Saves VITE_API_URL / REACT_APP_API_URL / NEXT_PUBLIC_API_URL and triggers a fresh Vercel build. */
+    VercelDeploymentResponse upsertBackendUrlAndRedeploy(
+            Long userId,
+            Long projectId,
+            VercelDeployRequest request,
+            String backendApiUrl
+    );
+
     VercelDeploymentResponse getDeploymentStatus(
             Long projectId,
             VercelStatusRequest request
     );
+
+    /** Points production at an older READY deployment of this project (owner only). */
+    VercelDeploymentResponse rollbackToDeployment(Long projectId, String deploymentId);
 
     /** Recent deployments of this project's Vercel project (newest first). */
     java.util.List<java.util.Map<String, Object>> listDeployments(Long projectId);

@@ -70,6 +70,13 @@ public class VercelController {
                 vercelIntegrationService.listDeployments(projectId)));
     }
 
+    @PostMapping("/deployments/{deploymentId}/rollback")
+    public ResponseEntity<ApiResponse<VercelDeploymentResponse>> rollback(
+            @PathVariable Long projectId, @PathVariable String deploymentId) {
+        return ResponseEntity.ok(ApiResponse.success("Rolled back to the selected deployment",
+                vercelIntegrationService.rollbackToDeployment(projectId, deploymentId)));
+    }
+
     @GetMapping("/deployments/{deploymentId}/logs")
     public ResponseEntity<ApiResponse<java.util.List<java.util.Map<String, Object>>>>
     deploymentLogs(@PathVariable Long projectId, @PathVariable String deploymentId) {

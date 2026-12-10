@@ -16,8 +16,13 @@ public interface ProjectService {
     ProjectResponseDTO duplicateProject(Long id);
     ProjectResponseDTO updateProject(Long id, ProjectRequestDTO request);
     void deleteProject(Long id);
+    List<ProjectResponseDTO> getTrash();
+    ProjectResponseDTO restoreProject(Long id);
+    void permanentlyDeleteProject(Long id);
+    int purgeExpiredTrash();
     ProjectConfigResponseDTO saveConfig(Long projectId, ProjectConfigRequestDTO request);
     ProjectConfigResponseDTO getConfig(Long projectId);
     GenerationResponseDTO generateCode(Long projectId);
     GenerationProgressDTO getGenerationProgress(Long projectId);
+    boolean isNameAvailable(String name, Long excludeId);
 }

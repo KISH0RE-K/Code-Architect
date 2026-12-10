@@ -9,15 +9,39 @@ public class FileCreateRequestDTO {
 
     private String fileType;
     private String content;
+    private String changeSource = "MANUAL";
 
     public FileCreateRequestDTO() {}
 
-    public String getFilePath() { return filePath; }
-    public void setFilePath(String filePath) { this.filePath = filePath; }
+    public String getFilePath() {
+        return filePath;
+    }
 
-    public String getFileType() { return fileType; }
-    public void setFileType(String fileType) { this.fileType = fileType; }
+    public void setFilePath(String filePath) {
+        this.filePath = filePath;
+    }
 
-    public String getContent() { return content; }
-    public void setContent(String content) { this.content = content; }
+    public String getFileType() {
+        return fileType;
+    }
+
+    public void setFileType(String fileType) {
+        this.fileType = fileType;
+    }
+
+    public String getContent() {
+        return content;
+    }
+
+    public void setContent(String content) {
+        this.content = content;
+    }
+
+    public String getChangeSource() {
+        return changeSource;
+    }
+
+    public void setChangeSource(String changeSource) {
+        this.changeSource = changeSource;
+    }
 }

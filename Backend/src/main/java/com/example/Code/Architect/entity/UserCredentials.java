@@ -28,6 +28,28 @@ public class UserCredentials {
     @Column(name = "vercel_token", columnDefinition = "TEXT")
     private String vercelToken;
 
+    public String getRenderApiKey() {
+        return renderApiKey;
+    }
+
+    public void setRenderApiKey(String renderApiKey) {
+        this.renderApiKey = renderApiKey;
+    }
+
+    public String getRenderOwnerId() {
+        return renderOwnerId;
+    }
+
+    public void setRenderOwnerId(String renderOwnerId) {
+        this.renderOwnerId = renderOwnerId;
+    }
+
+    @Column(name = "render_api_key", columnDefinition = "TEXT")
+    private String renderApiKey;
+
+    @Column(name = "render_owner_id", length = 100)
+    private String renderOwnerId;
+
     @Column(name = "updated_at")
     private LocalDateTime updatedAt;
 

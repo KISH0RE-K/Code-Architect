@@ -1,16 +1,16 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Users, UserPlus, Trash2, LogOut, Loader2, Crown } from "lucide-react";
-import { useApp } from "../context/AppContext";
+import { useApp, isProjectOwner } from "../context/AppContext";
 import { projectApi } from "../services/api";
 
 const unwrap = response => response?.data?.data ?? response?.data ?? response;
 const errorOf = (error, fallback) => error.response?.data?.message || fallback;
 
 export default function SharePanel({ project }) {
-  const { notify, setProjects } = useApp();
+  const { notify, setProjects, reloadProjects } = useApp();
   const navigate = useNavigate();
-  const isOwner = !project.role || project.role === "OWNER";
+  const isOwner = isProjectOwner(project);
   const [members, setMembers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [email, setEmail] = useState("");
@@ -38,6 +38,7 @@ export default function SharePanel({ project }) {
       setMembers(unwrap(await projectApi.inviteMember(project.id, { email: email.trim(), role })) || []);
       setEmail("");
       notify("Project shared.", "success");
+      reloadProjects();
     } catch (error) {
       notify(errorOf(error, "Unable to share the project."), "error");
     } finally {
@@ -54,6 +55,22 @@ export default function SharePanel({ project }) {
     }
   }
 
+  async function makeOwner(member) {
+    const label = member.name || member.email;
+    if (!window.confirm(
+      `Make ${label} the owner of "${project.name}"?\n\n` +
+      "GitHub, Vercel and Render connections will be disconnected because they belong to your accounts. " +
+      "You will become an Editor."
+    )) return;
+    try {
+      setMembers(unwrap(await projectApi.transferOwnership(project.id, member.userId)) || []);
+      notify("Ownership transferred. You are now an editor.", "success");
+      await reloadProjects();
+    } catch (error) {
+      notify(errorOf(error, "Unable to transfer ownership."), "error");
+    }
+  }
+
   async function remove(member) {
     const leaving = member.you;
     if (!window.confirm(leaving ? `Leave "${project.name}"? You will lose access.` : `Remove ${member.email} from this project?`)) return;
@@ -63,10 +80,12 @@ export default function SharePanel({ project }) {
         setProjects(current => current.filter(item => String(item.id) !== String(project.id)));
         notify("You left the project.", "success");
         navigate("/projects");
+        reloadProjects();
         return;
       }
       setMembers(current => current.filter(item => item.userId !== member.userId));
       notify("Collaborator removed.", "success");
+      reloadProjects();
     } catch (error) {
       notify(errorOf(error, "Unable to remove the collaborator."), "error");
     }
@@ -98,7 +117,7 @@ export default function SharePanel({ project }) {
             <i className="share-avatar">{(member.name || member.email || "?").charAt(0).toUpperCase()}</i>
             <div>
               <b>{member.name || member.email}{member.you ? " (you)" : ""}</b>
-              <small>{member.email}</small>
+              <small>{member.email}{member.status === "PENDING" ? " · Pending" : ""}{member.editRequested ? " · Wants edit access" : ""}</small>
             </div>
             {member.role === "OWNER" ? (
               <span className="share-role owner"><Crown size={12} /> Owner</span>
@@ -109,6 +128,16 @@ export default function SharePanel({ project }) {
               </select>
             ) : (
               <span className="share-role">{member.role === "EDITOR" ? "Editor" : "Viewer"}</span>
+            )}
+            {isOwner && member.role !== "OWNER" && member.status !== "PENDING" && (
+              <button type="button" className="ws-icon-button" onClick={() => makeOwner(member)} title="Make owner">
+                <Crown size={14} />
+              </button>
+            )}
+            {isOwner && member.editRequested && member.role === "VIEWER" && (
+              <button type="button" className="button primary small" onClick={() => changeRole(member, "EDITOR")}>
+                Approve as Editor
+              </button>
             )}
             {member.role !== "OWNER" && (isOwner || member.you) && (
               <button type="button" className="ws-icon-button" onClick={() => remove(member)} title={member.you ? "Leave project" : "Remove"}>

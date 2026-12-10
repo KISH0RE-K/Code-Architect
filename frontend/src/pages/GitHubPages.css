@@ -2119,3 +2119,67 @@
 @media (max-width: 700px) {
   .vercel-manage-details { grid-template-columns: 1fr; }
 }
+
+/* Split-screen Manage Deployment + Render panel styles */
+.deploy-split-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+  align-items: start;
+}
+
+.deploy-panel-col {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.deploy-panel-col .deploy-history {
+  margin-top: 0;
+}
+
+.deploy-log-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.deploy-log-tabs button.active {
+  color: #fff;
+  background: #7138d5;
+  border-color: #7138d5;
+}
+
+.deploy-tidb-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid #f0ecf5;
+}
+
+.deploy-tidb-form input {
+  width: 100%;
+  height: 38px;
+  padding: 0 11px;
+  color: #443b59;
+  background: #fff;
+  border: 1px solid #e9e2f4;
+  border-radius: 7px;
+  outline: none;
+  font-size: 13px;
+}
+
+.deploy-tidb-form input:focus {
+  border-color: #a77aff;
+  box-shadow: 0 0 0 3px #7c2bee10;
+}
+
+@media (max-width: 980px) {
+  .deploy-split-grid {
+    grid-template-columns: 1fr;
+  }
+}

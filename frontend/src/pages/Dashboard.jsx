@@ -5,7 +5,8 @@ import { Link } from "react-router-dom";
 import {
   PROJECT_STATUS,
   normalizeProjectStatus,
-  getProjectStatusLabel
+  getProjectStatusLabel,
+  getProjectStatusGroup
 } from "../constants/projectStatus";
 import {
   Plus,
@@ -22,65 +23,75 @@ import {
   EyeOff,
   ShieldCheck,
   Upload,
-  X
+  X,
+  RefreshCw,
+  CheckCircle2,
+  Clock3,
+  XCircle
 } from "lucide-react";
 import PageHeader from "../components/PageHeader";
 import { useApp } from "../context/AppContext";
 
 export default function Dashboard() {
-  const { user, projects = [] } = useApp();
+  const { user, projects = [], ownedProjects = [] } = useApp();
 
-  // Integration status
+  // Integration status reflects whether credentials are saved. It does not
+  // claim that a third-party token has been remotely verified.
   const [integrationStatus, setIntegrationStatus] = useState({
     gemini: false,
     github: false,
-    vercel: false
+    vercel: false,
+    render: false
   });
-
   const [loadingIntegrations, setLoadingIntegrations] = useState(true);
+  const [refreshingIntegrations, setRefreshingIntegrations] = useState(false);
+  const [integrationError, setIntegrationError] = useState("");
+  const [lastIntegrationCheck, setLastIntegrationCheck] = useState(null);
+
+  const loadIntegrationStatus = async ({ silent = false } = {}) => {
+    if (silent) setRefreshingIntegrations(true);
+    else setLoadingIntegrations(true);
+
+    try {
+      const result = await credentialApi.status();
+      setIntegrationStatus({
+        gemini: Boolean(result?.gemini ?? result?.geminiConfigured ?? result?.geminiConnected),
+        github: Boolean(result?.github ?? result?.githubConfigured ?? result?.githubConnected),
+        vercel: Boolean(result?.vercel ?? result?.vercelConfigured ?? result?.vercelConnected),
+        render: Boolean(result?.render ?? result?.renderConfigured ?? result?.renderConnected)
+      });
+      setIntegrationError("");
+      setLastIntegrationCheck(new Date());
+    } catch (error) {
+      console.error("Failed to load integration status:", error);
+      setIntegrationError("Unable to refresh integration credentials.");
+    } finally {
+      setLoadingIntegrations(false);
+      setRefreshingIntegrations(false);
+    }
+  };
 
   useEffect(() => {
-    let active = true;
+    loadIntegrationStatus();
 
-    const loadIntegrationStatus = async () => {
-      try {
-        const result = await credentialApi.status();
-
-        if (!active) return;
-
-        setIntegrationStatus({
-          gemini: Boolean(
-            result?.geminiConnected ??
-            result?.geminiConfigured ??
-            result?.gemini
-          ),
-          github: Boolean(
-            result?.githubConnected ??
-            result?.githubConfigured ??
-            result?.github
-          ),
-          vercel: Boolean(
-            result?.vercelConnected ??
-            result?.vercelConfigured ??
-            result?.vercel
-          )
-        });
-      } catch (error) {
-        console.error(
-          "Failed to load integration status:",
-          error
-        );
-      } finally {
-        if (active) {
-          setLoadingIntegrations(false);
-        }
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === "visible") {
+        loadIntegrationStatus({ silent: true });
       }
     };
 
-    loadIntegrationStatus();
+    window.addEventListener("focus", refreshWhenVisible);
+    document.addEventListener("visibilitychange", refreshWhenVisible);
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        loadIntegrationStatus({ silent: true });
+      }
+    }, 60000);
 
     return () => {
-      active = false;
+      window.removeEventListener("focus", refreshWhenVisible);
+      document.removeEventListener("visibilitychange", refreshWhenVisible);
+      window.clearInterval(intervalId);
     };
   }, []);
 
@@ -220,6 +231,7 @@ export default function Dashboard() {
     ) || 0;
 
     return (
+      Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) ||
       dateB - dateA ||
       Number(b.id || 0) - Number(a.id || 0)
     );
@@ -241,13 +253,13 @@ const completedProjects = projects.filter(project => {
 
 
   // Projects successfully pushed to GitHub
-  const githubPushedProjects = projects.filter(project =>
+  const githubPushedProjects = ownedProjects.filter(project =>
     project.githubStatus === "PUSHED" ||
     Boolean(String(project.githubUrl || project.github_url || "").trim())
   ).length;
 
   // Live deployments
-  const liveDeployments = projects.filter(project =>
+  const liveDeployments = ownedProjects.filter(project =>
     Boolean(String(project.liveUrl || project.live_url || "").trim())
   ).length;
 
@@ -402,7 +414,7 @@ const completedProjects = projects.filter(project => {
                 to={`/projects/${p.id}/workspace`}
                 key={p.id}
               >
-                <i className={`project-icon color-${i % 3}`}>
+                <i className="project-icon dash-project-icon">
                   <Code2 size={17} />
                 </i>
 
@@ -415,9 +427,26 @@ const completedProjects = projects.filter(project => {
                   </small>
                 </span>
 
-                <label className="badge green">
-                  {getProjectStatusLabel(p.status)}
-                </label>
+                {(() => {
+                  const group = getProjectStatusGroup(p.status);
+                  const labels = {
+                    pending: "Pending",
+                    generated: "Generated",
+                    pushed: "Pushed",
+                    deployed: "Deployed",
+                    failed: "Failed"
+                  };
+                  return (
+                    <span className={`dash-status mp-status-${group}`}>
+                      {["generated", "pushed", "deployed"].includes(group) && (
+                        <CheckCircle2 size={13} />
+                      )}
+                      {group === "pending" && <Clock3 size={13} />}
+                      {group === "failed" && <XCircle size={13} />}
+                      {labels[group] || getProjectStatusLabel(p.status)}
+                    </span>
+                  );
+                })()}
 
                 <ArrowUpRight size={14} />
               </Link>
@@ -432,42 +461,30 @@ const completedProjects = projects.filter(project => {
 
         {/* Right Column */}
         <div className="right-column">
-
-          {/* Quick Actions
-          <section className="panel">
-            <div className="panel-heading">
-              <h3>
-                <Sparkles size={15} />
-                Quick Actions
-              </h3>
-            </div>
-
-            <div className="quick-actions">
-              {[
-                [Plus, "Create Project", "/create-project"],
-                [Code2, "Use Template", "/create-project"],
-                [Github, "Connect GitHub", "/github"],
-                [Triangle, "Deploy to Vercel", "/vercel"]
-              ].map(([Icon, title, url]) => (
-                <Link to={url} key={title}>
-                  <Icon size={19} />
-                  <b>{title}</b>
-                </Link>
-              ))}
-            </div>
-          </section> */}
-
           {/* Integration Status */}
           <section className="panel">
-            <div className="panel-heading">
+            <div className="integration-panel-heading">
               <h3>
-                <Activity size={15} />
+                <Activity size={17} />
                 Integration Status
               </h3>
 
-              <Link to="/settings">
-                Manage
-              </Link>
+              <div className="integration-panel-actions">
+                <button
+                  type="button"
+                  onClick={() => loadIntegrationStatus({ silent: true })}
+                  disabled={refreshingIntegrations || loadingIntegrations}
+                  aria-label="Refresh integration status"
+                  title="Refresh status"
+                >
+                  <RefreshCw
+                    size={16}
+                    className={refreshingIntegrations ? "spin" : ""}
+                  />
+                </button>
+
+                <Link to="/settings">Manage</Link>
+              </div>
             </div>
 
             {[
@@ -491,15 +508,19 @@ const completedProjects = projects.filter(project => {
                 icon: Triangle,
                 connected: integrationStatus.vercel,
                 url: "/vercel"
+              },
+              {
+                name: "Render",
+                description: "Backend hosting credentials",
+                icon: Rocket,
+                connected: integrationStatus.render,
+                url: "/deployments"
               }
             ].map(item => {
               const Icon = item.icon;
 
               return (
-                <div
-                  className="integration-row"
-                  key={item.name}
-                >
+                <div className="integration-row" key={item.name}>
                   <Icon size={19} />
 
                   <span>
@@ -507,23 +528,32 @@ const completedProjects = projects.filter(project => {
                     <small>{item.description}</small>
                   </span>
 
-                  <label
-                    className={`badge ${
-                      item.connected ? "green" : ""
-                    }`}
-                  >
+                  <label className={`badge ${item.connected ? "green" : ""}`}>
                     {loadingIntegrations
                       ? "Checking..."
                       : item.connected
-                        ? "Configured"
-                        : "Not connected"
-                    }
+                        ? "Credentials saved"
+                        : "Not configured"}
                   </label>
 
                   <Link to={item.url}>›</Link>
                 </div>
               );
             })}
+
+            <p className="integration-status-note">
+              Status indicates saved credentials, not a live verification of each
+              provider token.
+              {lastIntegrationCheck
+                ? ` Last checked ${lastIntegrationCheck.toLocaleTimeString()}.`
+                : ""}
+            </p>
+
+            {integrationError && (
+              <p className="integration-status-error" role="alert">
+                {integrationError}
+              </p>
+            )}
           </section>
         </div>
       </div>

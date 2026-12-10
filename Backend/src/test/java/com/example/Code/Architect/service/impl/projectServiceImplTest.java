@@ -13,6 +13,7 @@ import com.example.Code.Architect.repository.GeneratedFileRepository;
 import com.example.Code.Architect.repository.ProjectConfigRepository;
 import com.example.Code.Architect.repository.ProjectRepository;
 import com.example.Code.Architect.repository.TestRunRepository;
+import com.example.Code.Architect.repository.UserRepository;
 import com.example.Code.Architect.security.CurrentUserProvider;
 import com.example.Code.Architect.service.GeminiCodeService;
 import com.example.Code.Architect.service.NotificationService;
@@ -62,6 +63,9 @@ class ProjectServiceImplTest {
     @Mock
     private NotificationService notificationService;
 
+    @Mock
+    private UserRepository userRepository;
+
     private ProjectServiceImpl projectService;
 
     @BeforeEach
@@ -91,9 +95,10 @@ class ProjectServiceImplTest {
                 projectConfigRepository,
                 generatedFileRepository,
                 geminiCodeService,
-                new TransactionTemplate(noOpTxManager),
                 testRunRepository,
-                notificationService
+                notificationService,
+                new TransactionTemplate(noOpTxManager),
+                userRepository
         );
     }
 
@@ -218,17 +223,32 @@ class ProjectServiceImplTest {
     }
 
     @Test
-    void testDeleteProjectCascadesAllChildTables() {
+           void testDeleteProjectMovesToTrash() {
 
         Project project = new Project(1L, "ShopApp", "Store app");
         project.setId(5L);
 
         when(currentUserProvider.getCurrentUserId()).thenReturn(1L);
-
-        when(projectRepository.findByIdAndUserId(5L, 1L))
-                .thenReturn(Optional.of(project));
+        when(projectRepository.findByIdAndUserId(5L, 1L)).thenReturn(Optional.of(project));
 
         projectService.deleteProject(5L);
+
+        assertNotNull(project.getDeletedAt());
+        verify(projectRepository).save(project);
+        verify(projectRepository, never()).delete(any(Project.class));
+    }
+
+    @Test
+    void testPermanentDeleteCascadesAllChildTables() {
+
+        Project project = new Project(1L, "ShopApp", "Store app");
+        project.setId(5L);
+        project.setDeletedAt(java.time.Instant.now());
+
+        when(currentUserProvider.getCurrentUserId()).thenReturn(1L);
+        when(projectRepository.findTrashedByIdAndUserId(5L, 1L)).thenReturn(Optional.of(project));
+
+        projectService.permanentlyDeleteProject(5L);
 
         verify(testRunRepository).deleteByProjectId(5L);
         verify(generatedFileRepository).deleteByProjectId(5L);

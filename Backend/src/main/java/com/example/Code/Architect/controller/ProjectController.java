@@ -21,6 +21,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
@@ -50,6 +51,23 @@ public class ProjectController {
                 ApiResponse.success(
                         "Project prompt analyzed successfully",
                         response
+                )
+        );
+    }
+
+    @GetMapping("/name-available")
+    public ResponseEntity<ApiResponse<java.util.Map<String, Object>>> isNameAvailable(
+            @RequestParam String name,
+            @RequestParam(required = false) Long excludeId) {
+
+        boolean available = projectService.isNameAvailable(name, excludeId);
+
+        return ResponseEntity.ok(
+                ApiResponse.success(
+                        available
+                                ? "Project name is available"
+                                : "Project name already exists",
+                        java.util.Map.of("available", available)
                 )
         );
     }

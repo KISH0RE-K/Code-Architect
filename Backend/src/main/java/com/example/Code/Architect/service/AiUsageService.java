@@ -115,4 +115,9 @@ public class AiUsageService {
             return null; // tests / background work
         }
     }
+    public synchronized void resetRateLimitWindow(Long userId) {
+    if (userId != null) {
+        recent.remove(userId);
+    }
+}
 }

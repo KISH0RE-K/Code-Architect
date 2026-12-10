@@ -17,6 +17,8 @@ import com.example.Code.Architect.repository.GeneratedFileRepository;
 import com.example.Code.Architect.repository.ProjectConfigRepository;
 import com.example.Code.Architect.repository.ProjectRepository;
 import com.example.Code.Architect.repository.TestRunRepository;
+import com.example.Code.Architect.repository.UserRepository;
+import com.example.Code.Architect.entity.User;
 import com.example.Code.Architect.security.CurrentUserProvider;
 import com.example.Code.Architect.service.GeminiCodeService;
 import com.example.Code.Architect.service.NotificationService;
@@ -29,7 +31,11 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -41,6 +47,8 @@ public class ProjectServiceImpl implements ProjectService {
     private static final Logger log =
             LoggerFactory.getLogger(ProjectServiceImpl.class);
 
+    private static final int TRASH_RETENTION_DAYS = 30;
+
     private final ProjectRepository projectRepository;
     private final CurrentUserProvider currentUserProvider;
     private final ProjectConfigRepository projectConfigRepository;
@@ -50,24 +58,26 @@ public class ProjectServiceImpl implements ProjectService {
     private final TestRunRepository testRunRepository;
     private final NotificationService notificationService;
 
+    private final UserRepository userRepository;
     public ProjectServiceImpl(
             ProjectRepository projectRepository,
             CurrentUserProvider currentUserProvider,
             ProjectConfigRepository projectConfigRepository,
             GeneratedFileRepository generatedFileRepository,
             GeminiCodeService geminiCodeService,
-            TransactionTemplate transactionTemplate,
             TestRunRepository testRunRepository,
-            NotificationService notificationService) {
-
+            NotificationService notificationService,
+            TransactionTemplate transactionTemplate,
+            UserRepository userRepository) {
         this.projectRepository = projectRepository;
         this.currentUserProvider = currentUserProvider;
         this.projectConfigRepository = projectConfigRepository;
         this.generatedFileRepository = generatedFileRepository;
         this.geminiCodeService = geminiCodeService;
-        this.transactionTemplate = transactionTemplate;
         this.testRunRepository = testRunRepository;
         this.notificationService = notificationService;
+        this.transactionTemplate = transactionTemplate;
+        this.userRepository = userRepository;
     }
 
     // =========================================================
@@ -79,9 +89,12 @@ public class ProjectServiceImpl implements ProjectService {
 
         Long userId = currentUserProvider.getCurrentUserId();
 
+        String name = normalizeName(request.getName());
+        ensureUniqueName(userId, name, null);
+
         Project project = new Project(
                 userId,
-                request.getName(),
+                name,
                 request.getDescription()
         );
 
@@ -106,23 +119,86 @@ public class ProjectServiceImpl implements ProjectService {
 
         Long userId = currentUserProvider.getCurrentUserId();
 
-        List<ProjectResponseDTO> result = new java.util.ArrayList<>(projectRepository
-                .findByUserIdOrderByCreatedAtDesc(userId)
-                .stream()
-                .map(ProjectResponseDTO::fromEntity)
-                .toList());
+        java.util.Set<Long> pinnedIds = new java.util.HashSet<>(projectRepository.findPinnedProjectIds(userId));
+        java.util.Map<Long, Long> collaboratorCounts = new java.util.HashMap<>();
+        for (Object[] row : projectRepository.countMembersOfOwnedProjects(userId)) {
+            collaboratorCounts.put((Long) row[0], (Long) row[1]);
+        }
+
+        List<ProjectResponseDTO> result = new java.util.ArrayList<>();
+        for (Project owned : projectRepository.findByUserIdOrderByCreatedAtDesc(userId)) {
+            ProjectResponseDTO dto = ProjectResponseDTO.fromEntity(owned);
+            dto.setPinned(pinnedIds.contains(owned.getId()));
+            dto.setCollaboratorCount(
+                    collaboratorCounts.getOrDefault(owned.getId(), 0L).intValue()
+            );
+            result.add(dto);
+        }
 
         // Projects other people shared with this user, tagged with the member role.
         java.util.Map<Long, String> roles = new java.util.HashMap<>();
         for (Object[] row : projectRepository.findMemberRoles(userId)) {
             roles.put((Long) row[0], (String) row[1]);
         }
-        for (Project shared : projectRepository.findSharedWith(userId)) {
+        List<Project> sharedProjects = projectRepository.findSharedWith(userId);
+        java.util.Map<Long, User> owners = new java.util.HashMap<>();
+        userRepository.findAllById(
+                sharedProjects.stream().map(Project::getUserId).distinct().toList()
+        ).forEach(owner -> owners.put(owner.getId(), owner));
+
+        for (Project shared : sharedProjects) {
             ProjectResponseDTO dto = ProjectResponseDTO.fromEntity(shared);
+            dto.setPinned(pinnedIds.contains(shared.getId()));
             dto.setRole(roles.getOrDefault(shared.getId(), "VIEWER"));
+            applyOwner(dto, owners.get(shared.getUserId()));
             result.add(dto);
         }
         return result;
+    }
+
+    // ----- Unique project name helpers -----
+
+    private static String normalizeName(String name) {
+        String value = name == null ? "" : name.trim().replaceAll("\\s+", " ");
+        if (value.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Project name is required.");
+        }
+        return value;
+    }
+
+    private boolean nameExists(Long userId, String name, Long excludeId) {
+        return projectRepository.countVisibleByName(
+                userId, name, excludeId == null ? -1L : excludeId) > 0;
+    }
+
+    private void ensureUniqueName(Long userId, String name, Long excludeId) {
+        if (nameExists(userId, name, excludeId)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Project name already exists. Please choose a unique name.");
+        }
+    }
+
+    private String uniqueCopyName(Long userId, String originalName) {
+        String base = "Copy of " + originalName;
+        String candidate = base;
+        int counter = 2;
+        while (nameExists(userId, candidate, null)) {
+            candidate = base + " (" + counter++ + ")";
+        }
+        return candidate;
+    }
+
+    @Override
+    public boolean isNameAvailable(String name, Long excludeId) {
+        String value = name == null ? "" : name.trim().replaceAll("\\s+", " ");
+        if (value.isEmpty()) return false;
+        return !nameExists(currentUserProvider.getCurrentUserId(), value, excludeId);
+    }
+
+    private static void applyOwner(ProjectResponseDTO dto, User owner) {
+        if (owner == null) return;
+        dto.setOwnerName(owner.getName());
+        dto.setOwnerEmail(owner.getEmail());
     }
 
     // =========================================================
@@ -147,6 +223,9 @@ public class ProjectServiceImpl implements ProjectService {
             for (Object[] row : projectRepository.findMemberRoles(userId)) {
                 if (id.equals(row[0])) dto.setRole((String) row[1]);
             }
+            applyOwner(dto, userRepository.findById(project.getUserId()).orElse(null));
+        } else {
+            dto.setCollaboratorCount((int) projectRepository.countMembers(id));
         }
         return dto;
     }
@@ -168,7 +247,7 @@ public class ProjectServiceImpl implements ProjectService {
 
         Project duplicate = new Project(
                 userId,
-                "Copy of " + original.getName(),
+                uniqueCopyName(userId, original.getName()),
                 original.getDescription()
         );
 
@@ -239,7 +318,10 @@ public class ProjectServiceImpl implements ProjectService {
                         )
                 );
 
-        project.setName(request.getName());
+        String name = normalizeName(request.getName());
+        ensureUniqueName(userId, name, id);
+
+        project.setName(name);
         project.setDescription(request.getDescription());
 
         Project updated = projectRepository.save(project);
@@ -258,7 +340,7 @@ public class ProjectServiceImpl implements ProjectService {
     // DELETE PROJECT
     // =========================================================
 
-    @Override
+        @Override
     @Transactional
     public void deleteProject(Long id) {
 
@@ -272,8 +354,92 @@ public class ProjectServiceImpl implements ProjectService {
                         )
                 );
 
+        project.setDeletedAt(Instant.now());
+        projectRepository.save(project);
+
+        logNotificationSafely(
+                null,
+                "Project moved to trash",
+                "Project '" + project.getName() + "' was moved to trash. "
+                        + "You can restore it within " + TRASH_RETENTION_DAYS + " days."
+        );
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<ProjectResponseDTO> getTrash() {
+        Long userId = currentUserProvider.getCurrentUserId();
+        Instant now = Instant.now();
+        return projectRepository.findTrash(userId).stream().map(project -> {
+            ProjectResponseDTO dto = ProjectResponseDTO.fromEntity(project);
+            long elapsed = Duration.between(project.getDeletedAt(), now).toDays();
+            dto.setDaysLeft((int) Math.max(0, TRASH_RETENTION_DAYS - elapsed));
+            return dto;
+        }).toList();
+    }
+
+    @Override
+    @Transactional
+    public ProjectResponseDTO restoreProject(Long id) {
+        Long userId = currentUserProvider.getCurrentUserId();
+
+        Project project = projectRepository
+                .findTrashedByIdAndUserId(id, userId)
+                .orElseThrow(() ->
+                        new ResourceNotFoundException("Project not found in trash: " + id));
+
+        String name = project.getName();
+        if (nameExists(userId, name, id)) {
+            String base = name + " (restored)";
+            String candidate = base;
+            int counter = 2;
+            while (nameExists(userId, candidate, id)) {
+                candidate = base + " (" + counter++ + ")";
+            }
+            project.setName(candidate);
+        }
+
+        project.setDeletedAt(null);
+        Project saved = projectRepository.save(project);
+
+        logNotificationSafely(saved.getId(), "Project restored",
+                "Project '" + saved.getName() + "' was restored from trash.");
+
+        return ProjectResponseDTO.fromEntity(saved);
+    }
+
+    @Override
+    @Transactional
+    public void permanentlyDeleteProject(Long id) {
+        Long userId = currentUserProvider.getCurrentUserId();
+
+        Project project = projectRepository
+                .findTrashedByIdAndUserId(id, userId)
+                .orElseThrow(() ->
+                        new ResourceNotFoundException("Project not found in trash: " + id));
+
+        purgeProject(project);
+
+        logNotificationSafely(null, "Project deleted",
+                "Project '" + project.getName() + "' was permanently deleted.");
+    }
+
+    @Override
+    @Transactional
+    public int purgeExpiredTrash() {
+        Instant cutoff = Instant.now().minus(Duration.ofDays(TRASH_RETENTION_DAYS));
+        List<Project> expired = projectRepository.findTrashedBefore(cutoff);
+        expired.forEach(this::purgeProject);
+        return expired.size();
+    }
+
+    private void purgeProject(Project project) {
+        Long id = project.getId();
+
         testRunRepository.deleteByProjectId(id);
         projectRepository.deleteMembersOfProject(id);
+        projectRepository.deletePinsOfProject(id);
+        projectRepository.deleteEnvVarsOfProject(id);
         projectRepository.deleteVersionsOfProject(id);
         generatedFileRepository.deleteByProjectId(id);
         projectConfigRepository.deleteByProjectId(id);
@@ -283,17 +449,9 @@ public class ProjectServiceImpl implements ProjectService {
         try {
             notificationService.deleteForProject(id);
         } catch (Exception e) {
-            log.warn("Could not remove notifications for project {}: {}",
-                    id, e.getMessage());
+            log.warn("Could not remove notifications for project {}: {}", id, e.getMessage());
         }
-
-        logNotificationSafely(
-                null,
-                "Project deleted",
-                "Project '" + project.getName() + "' was deleted."
-        );
     }
-
     // =========================================================
     // SAVE PROJECT CONFIGURATION
     // =========================================================

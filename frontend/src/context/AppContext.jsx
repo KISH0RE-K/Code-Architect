@@ -3,6 +3,7 @@ import React, {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState
 } from "react";
@@ -21,6 +22,14 @@ export const inferToastType = message =>
   ERROR_WORDS.test(message) ? "error" : WARNING_WORDS.test(message) ? "warning" : "success";
 
 const AppContext = createContext(null);
+
+// A project is owned when the backend role is OWNER (or missing for legacy data).
+export const isProjectOwner = project =>
+  !project?.role || project.role === "OWNER";
+
+// Owned project that the owner has shared with at least one collaborator.
+export const isSharedWithOthers = project =>
+  isProjectOwner(project) && Number(project?.collaboratorCount || 0) > 0;
 
 // Sort projects by creation date, newest first
 const sortProjectsNewestFirst = (items) => {
@@ -185,6 +194,26 @@ export function AppProvider({ children }) {
     setToasts(current => current.filter(item => item.id !== id));
   }, []);
 
+  const reloadProjects = useCallback(async () => {
+    if (!localStorage.getItem("ca_token")) return;
+    try {
+      const response = await projectApi.list();
+      const result = response?.data?.data ?? response?.data;
+      if (Array.isArray(result)) {
+        setProjects(sortProjectsNewestFirst(result));
+      } else if (Array.isArray(result?.content)) {
+        setProjects(sortProjectsNewestFirst(result.content));
+      }
+    } catch (error) {
+      console.error("Failed to refresh projects:", error);
+    }
+  }, []);
+
+  const ownedProjects = useMemo(
+    () => (Array.isArray(projects) ? projects : []).filter(isProjectOwner),
+    [projects]
+  );
+
   const logout = () => {
     localStorage.removeItem("ca_token");
     localStorage.removeItem("ca_user");
@@ -202,6 +231,8 @@ export function AppProvider({ children }) {
         setUser,
         projects,
         setProjects,
+        ownedProjects,
+        reloadProjects,
         toasts,
         notify,
         dismissToast,

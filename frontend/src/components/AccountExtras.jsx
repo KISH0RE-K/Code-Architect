@@ -193,7 +193,18 @@ export function AlertSettings({ emailEnabled, slackConfigured }) {
 // ---------------------------------------------------------------- AI usage
 export function AiUsageCard() {
   const [usage, setUsage] = useState(null);
-  useEffect(() => { profileApi.aiUsage().then(setUsage).catch(() => setUsage(false)); }, []);
+
+  useEffect(() => {
+    const refreshUsage = () => {
+      profileApi.aiUsage()
+        .then(setUsage)
+        .catch(() => setUsage(false));
+    };
+
+    refreshUsage();
+    window.addEventListener("codearchitect:ai-usage-refresh", refreshUsage);
+    return () => window.removeEventListener("codearchitect:ai-usage-refresh", refreshUsage);
+  }, []);
   if (usage === false) return null;
 
   const history = usage?.history || [];

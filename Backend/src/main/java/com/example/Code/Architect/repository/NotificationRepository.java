@@ -22,4 +22,10 @@ public interface NotificationRepository
     List<Notification> findByUserIdAndReadFalse(Long userId);
 
     void deleteByProjectId(Long projectId);
+
+    // Delete one notification belonging to a specific user
+    void deleteByIdAndUserId(Long id, Long userId);
+
+    // Delete all notifications belonging to a specific user
+    void deleteByUserId(Long userId);
 }

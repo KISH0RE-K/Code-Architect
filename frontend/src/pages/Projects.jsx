@@ -20,7 +20,10 @@ import {
   ExternalLink,
   SlidersHorizontal,
   FolderOpen,
-  MoreVertical,
+    MoreVertical,
+  RotateCcw,
+  Pin,
+  BookmarkPlus,
   Pencil,
   Copy,
   RefreshCw,
@@ -28,12 +31,13 @@ import {
   Clock3,
   XCircle,
   ChevronLeft,
-  ChevronRight
+  ChevronRight,
+  Users
 } from "lucide-react";
 
-import { useApp } from "../context/AppContext";
+import { useApp, isProjectOwner, isSharedWithOthers } from "../context/AppContext";
 import PageSizeSelect, { usePageSize, resolvePageSize } from "../components/PageSizeSelect";
-import { projectApi } from "../services/api";
+import { projectApi, templateApi } from "../services/api";
 
 
 // const getStatusGroup = getProjectStatusGroup;
@@ -190,6 +194,7 @@ export default function Projects() {
 
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
+  const [ownerFilter, setOwnerFilter] = useState("all");
   const [sortBy, setSortBy] = useState("updated");
   const [view, setView] = useState("grid");
 
@@ -204,10 +209,63 @@ export default function Projects() {
   const [duplicatingId, setDuplicatingId] = useState(null);
 
   const [page, setPage] = useState(1);
+  const [invitations, setInvitations] = useState([]);
+  const [invitationBusy, setInvitationBusy] = useState(null);
   const [pageSizeSetting, setPageSizeSetting] = usePageSize("ca_page_size_projects", 8);
   const [projectConfigs, setProjectConfigs] = useState({});
 
-  const safeProjects = Array.isArray(projects) ? projects : [];
+  const [trash, setTrash] = useState([]);
+  const [trashLoading, setTrashLoading] = useState(false);
+  const [trashBusyId, setTrashBusyId] = useState(null);
+
+  const allProjects = Array.isArray(projects) ? projects : [];
+  // In the Trash view every list below works on trashed projects.
+  const safeProjects = ownerFilter === "trash" ? trash : allProjects;
+
+  async function loadTrash() {
+    setTrashLoading(true);
+    try {
+      const result = unwrapProjects(await projectApi.trash());
+      setTrash(result || []);
+    } catch (error) {
+      notify(error.response?.data?.message || "Could not load trash.", "error");
+    } finally {
+      setTrashLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    if (ownerFilter === "trash") loadTrash();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ownerFilter]);
+
+  async function restoreProject(project) {
+    setTrashBusyId(project.id);
+    try {
+      await projectApi.restore(project.id);
+      setTrash(previous => previous.filter(item => String(item.id) !== String(project.id)));
+      await refreshProjects();
+      notify("Project restored.", "success");
+    } catch (error) {
+      notify(error.response?.data?.message || "Could not restore the project.", "error");
+    } finally {
+      setTrashBusyId(null);
+    }
+  }
+
+  async function deleteForever(project) {
+    if (!window.confirm(`Delete "${project.name}" forever? This cannot be undone.`)) return;
+    setTrashBusyId(project.id);
+    try {
+      await projectApi.removePermanently(project.id);
+      setTrash(previous => previous.filter(item => String(item.id) !== String(project.id)));
+      notify("Project deleted permanently.");
+    } catch (error) {
+      notify(error.response?.data?.message || "Could not delete the project.", "error");
+    } finally {
+      setTrashBusyId(null);
+    }
+  }
 
   // Load project configurations for technology tags.
   useEffect(() => {
@@ -281,10 +339,18 @@ export default function Projects() {
         statusFilter === "all" ||
         getStatusGroup(project.status) === statusFilter;
 
-      return matchesQuery && matchesStatus;
+      const matchesOwner =
+        ownerFilter === "all" ||
+        ownerFilter === "trash" ||
+        (ownerFilter === "owned" && isProjectOwner(project)) ||
+        (ownerFilter === "shared" && !isProjectOwner(project)) ||
+        (ownerFilter === "shared-by-me" && isSharedWithOthers(project));
+
+      return matchesQuery && matchesStatus && matchesOwner;
     });
 
     result.sort((a, b) => {
+      if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
       if (sortBy === "name") {
         return String(a.name || "").localeCompare(
           String(b.name || "")
@@ -318,6 +384,7 @@ export default function Projects() {
     projectConfigs,
     query,
     statusFilter,
+    ownerFilter,
     sortBy
   ]);
 
@@ -343,6 +410,7 @@ export default function Projects() {
   function clearFilters() {
     setQuery("");
     setStatusFilter("all");
+    setOwnerFilter("all");
     setPage(1);
   }
 
@@ -354,6 +422,64 @@ export default function Projects() {
       setProjects(latest);
     }
   }
+
+  async function loadInvitations() {
+    try {
+      const result = unwrapProjects(await projectApi.invitations());
+      setInvitations(result || []);
+    } catch {
+      setInvitations([]);
+    }
+  }
+
+  async function respondInvitation(invitation, accept) {
+    setInvitationBusy(invitation.projectId);
+    try {
+      if (accept) await projectApi.acceptInvitation(invitation.projectId);
+      else await projectApi.declineInvitation(invitation.projectId);
+      setInvitations(previous => previous.filter(item => item.projectId !== invitation.projectId));
+      if (accept) await refreshProjects();
+      notify(accept ? "Invitation accepted." : "Invitation declined.", "success");
+    } catch (error) {
+      notify(error.response?.data?.message || "Could not answer the invitation.", "error");
+    } finally {
+      setInvitationBusy(null);
+    }
+  }
+
+  async function togglePin(project) {
+    const next = !project.pinned;
+    const apply = value => setProjects(previous =>
+      previous.map(item =>
+        String(item.id) === String(project.id) ? { ...item, pinned: value } : item
+      )
+    );
+    apply(next);
+    try {
+      if (next) await projectApi.pin(project.id);
+      else await projectApi.unpin(project.id);
+    } catch (error) {
+      apply(!next);
+      notify(error.response?.data?.message || "Could not update the pin.", "error");
+    }
+  }
+
+  async function saveAsTemplate(project) {
+    setActiveMenu(null);
+    try {
+      await templateApi.saveFromProject(project.id, { name: project.name });
+      notify("Saved as template. Find it under Templates → My templates.", "success");
+    } catch (error) {
+      notify(error.response?.data?.message || "Could not save the template.", "error");
+    }
+  }
+
+  // Pick up projects shared with this user (or role changes) since login.
+  useEffect(() => {
+    refreshProjects().catch(() => {});
+    loadInvitations();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Delete project.
   async function confirmDelete() {
@@ -377,7 +503,7 @@ export default function Projects() {
         return next;
       });
 
-      notify("Project deleted successfully.");
+      notify("Moved to trash.");
       setPendingDelete(null);
     } catch (error) {
       notify(
@@ -526,6 +652,38 @@ export default function Projects() {
         </Link>
       </div>
 
+      {invitations.length > 0 && (
+        <section className="mp-invitations" aria-label="Pending invitations">
+          <b>Invitations</b>
+          {invitations.map(invitation => (
+            <div className="mp-invitation" key={invitation.projectId}>
+              <span>
+                <strong>{invitation.invitedBy || "Someone"}</strong> invited you to{" "}
+                <strong>{invitation.projectName}</strong> as {invitation.role === "EDITOR" ? "an Editor" : "a Viewer"}.
+              </span>
+              <div>
+                <button
+                  type="button"
+                  className="button primary small"
+                  disabled={invitationBusy === invitation.projectId}
+                  onClick={() => respondInvitation(invitation, true)}
+                >
+                  Accept
+                </button>
+                <button
+                  type="button"
+                  className="button secondary small"
+                  disabled={invitationBusy === invitation.projectId}
+                  onClick={() => respondInvitation(invitation, false)}
+                >
+                  Decline
+                </button>
+              </div>
+            </div>
+          ))}
+        </section>
+      )}
+
       {/* Search and Filters */}
       <section className="mp-toolbar" aria-label="Project filters">
         <label className="mp-search">
@@ -570,6 +728,24 @@ export default function Projects() {
 <option value="deployed">Deployed</option>
 <option value="failed">Failed</option>
 
+          </select>
+        </label>
+
+        <label className="mp-select-wrap mp-owner-select">
+          <Users size={15} />
+
+          <select
+            value={ownerFilter}
+            onChange={event =>
+              updateFilter(setOwnerFilter, event.target.value)
+            }
+            aria-label="Filter by ownership"
+          >
+            <option value="all">All Projects</option>
+            <option value="owned">My Projects</option>
+            <option value="shared">Shared with Me</option>
+            <option value="shared-by-me">Shared with Others</option>
+            <option value="trash">Trash</option>
           </select>
         </label>
 
@@ -629,7 +805,7 @@ export default function Projects() {
           {filteredProjects.length === 1 ? "project" : "projects"}
         </span>
 
-        {(query || statusFilter !== "all") && (
+        {(query || statusFilter !== "all" || ownerFilter !== "all") && (
           <button type="button" onClick={clearFilters}>
             Clear filters
           </button>
@@ -637,7 +813,60 @@ export default function Projects() {
       </div>
 
       {/* Project Cards */}
-      {visibleProjects.length > 0 ? (
+      {ownerFilter === "trash" ? (
+        trashLoading ? (
+          <p className="mp-trash-note">Loading trash…</p>
+        ) : visibleProjects.length === 0 ? (
+          <section className="mp-empty-state">
+            <span className="mp-empty-icon"><Trash2 size={30} /></span>
+            <h2>Trash is empty</h2>
+            <p>Deleted projects stay here for 30 days before they are removed permanently.</p>
+          </section>
+        ) : (
+          <section className="mp-project-grid" aria-label="Trash">
+            {visibleProjects.map(project => (
+              <article className="mp-project-card" key={project.id}>
+                <div className="mp-card-content">
+                  <button
+                  type="button"
+                  className={`mp-pin ${project.pinned ? "on" : ""}`}
+                  onClick={() => togglePin(project)}
+                  aria-pressed={Boolean(project.pinned)}
+                  title={project.pinned ? "Unpin" : "Pin to top"}
+                >
+                  <Pin size={15} />
+                </button>
+                <h3 title={project.name}>{project.name || "Untitled Project"}</h3>
+                  <p>{project.description || "No project description provided."}</p>
+                  <p className="mp-trash-note">
+                    Deleted {project.deletedAt || ""} · removed permanently in {project.daysLeft ?? 30} day(s)
+                  </p>
+                </div>
+                <div className="mp-card-footer">
+                  <div className="mp-card-actions">
+                    <button
+                      type="button"
+                      className="button secondary"
+                      disabled={trashBusyId === project.id}
+                      onClick={() => restoreProject(project)}
+                    >
+                      <RotateCcw size={14} /> Restore
+                    </button>
+                    <button
+                      type="button"
+                      className="mp-confirm-delete"
+                      disabled={trashBusyId === project.id}
+                      onClick={() => deleteForever(project)}
+                    >
+                      <Trash2 size={14} /> Delete forever
+                    </button>
+                  </div>
+                </div>
+              </article>
+            ))}
+          </section>
+        )
+      ) : visibleProjects.length > 0 ? (
         <section
           className={`mp-project-grid ${
             view === "list" ? "mp-list-view" : ""
@@ -666,6 +895,8 @@ export default function Projects() {
                     <span className="mp-project-icon">
                       <Code2 size={22} />
                     </span>
+
+ 
 
                     <span className="mp-date">
                       <CalendarDays size={14} />
@@ -698,8 +929,19 @@ export default function Projects() {
                 <div className="mp-card-content">
                   <h3 title={project.name}>
                     {project.name || "Untitled Project"}
-                    {project.role && project.role !== "OWNER" && (
-                      <span className="mp-shared-badge">Shared · {project.role === "EDITOR" ? "Editor" : "Viewer"}</span>
+                    {!isProjectOwner(project) && (
+                      <span
+                        className="mp-shared-badge"
+                        title={project.ownerEmail || ""}
+                      >
+                        Shared · {project.role === "EDITOR" ? "Editor" : "Viewer"}
+                        {project.ownerName ? ` · by ${project.ownerName}` : ""}
+                      </span>
+                    )}
+                    {isSharedWithOthers(project) && (
+                      <span className="mp-shared-badge outgoing">
+                        Shared with {project.collaboratorCount}
+                      </span>
                     )}
                   </h3>
 
@@ -731,7 +973,7 @@ export default function Projects() {
                 <div className="mp-card-footer">
                   <div className="mp-card-actions">
 
-                    {group !== "failed" && (
+                    {(group !== "failed" || !isProjectOwner(project)) && (
                       <Link
                         to={`/projects/${project.id}`}
                         className="mp-manage-project"
@@ -741,19 +983,21 @@ export default function Projects() {
                     )}
 
                     {group === "failed" ? (
-                      <button
-                        type="button"
-                        className="mp-regenerate-link"
-                        onClick={() => regenerateProject(project)}
-                        disabled={regeneratingId === project.id}
-                      >
-                        {regeneratingId === project.id ? (
-                          <LoaderCircle size={14} className="spin" />
-                        ) : (
-                          <RefreshCw size={14} />
-                        )}
-                        Regenerate
-                      </button>
+                      isProjectOwner(project) ? (
+                        <button
+                          type="button"
+                          className="mp-regenerate-link"
+                          onClick={() => regenerateProject(project)}
+                          disabled={regeneratingId === project.id}
+                        >
+                          {regeneratingId === project.id ? (
+                            <LoaderCircle size={14} className="spin" />
+                          ) : (
+                            <RefreshCw size={14} />
+                          )}
+                          Regenerate
+                        </button>
+                      ) : null
                     ) : (
                       <Link
                         to={`/projects/${project.id}/workspace`}
@@ -765,7 +1009,7 @@ export default function Projects() {
                     )}
 
                     {/* Three-dot Menu (owner only: rename/duplicate/delete use owner rights) */}
-                    {(!project.role || project.role === "OWNER") && <div
+                    {isProjectOwner(project) && <div
                       className="mp-menu-wrap"
                       onClick={event => event.stopPropagation()}
                     >
@@ -813,6 +1057,15 @@ export default function Projects() {
                               <Copy size={15} />
                             )}
                             {duplicatingId === project.id ? "Duplicating..." : "Duplicate"}
+                          </button>
+
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => saveAsTemplate(project)}
+                          >
+                            <BookmarkPlus size={15} />
+                            Save as template
                           </button>
 
                           {group === "failed" && (
@@ -1055,17 +1308,13 @@ export default function Projects() {
             </div>
 
             <h2 id="mp-delete-title">
-              Delete Project?
+              Move to Trash?
             </h2>
 
-            <p id="mp-delete-description">
-              Are you sure you want to delete{" "}
-              <strong>
-                {pendingDelete.name || "this project"}
-              </strong>
-              ? All generated files associated with this
-              project will also be deleted. This action
-              cannot be undone.
+           <p id="mp-delete-description">
+              <strong>{pendingDelete.name || "this project"}</strong>{" "}
+              will be moved to trash and removed permanently after 30 days.
+              Collaborators lose access while it is in trash. You can restore it any time before then.
             </p>
 
             <div className="mp-dialog-actions">
@@ -1090,12 +1339,12 @@ export default function Projects() {
                       size={15}
                       className="spin"
                     />
-                    Deleting...
+                    Moving....
                   </>
                 ) : (
                   <>
                     <Trash2 size={15} />
-                    Delete Project
+                    Move to Trash
                   </>
                 )}
               </button>
@@ -1488,6 +1737,12 @@ export default function Projects() {
           opacity: .6;
           cursor: wait;
         }
+
+        .mp-trash-note { color: #8b85a0; font-size: 12px; margin: 6px 0 0; }
+
+        .mp-pin { float: right; border: 0; background: transparent; cursor: pointer; color: #b3aec7; padding: 2px; }
+        .mp-pin.on { color: #6d4aff; }
+        .mp-pin.on svg { fill: currentColor; }
 
         /* Three-dot menu */
 

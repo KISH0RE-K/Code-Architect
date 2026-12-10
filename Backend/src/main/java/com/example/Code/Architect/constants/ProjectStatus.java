@@ -24,4 +24,9 @@ public final class ProjectStatus {
     public static final String VERCEL_DEPLOYING = "DEPLOYING";
     public static final String VERCEL_DEPLOYED = "DEPLOYED";
     public static final String VERCEL_FAILED = "FAILED";
+
+    public static final String RENDER_NOT_DEPLOYED = "NOT_DEPLOYED";
+    public static final String RENDER_DEPLOYING = "DEPLOYING";
+    public static final String RENDER_DEPLOYED = "DEPLOYED";
+    public static final String RENDER_FAILED = "FAILED";
 }

@@ -3,16 +3,18 @@ import React from "react";
 import { NavLink, Link } from "react-router-dom";
 import {
   Code2, LayoutDashboard, Plus, FolderKanban,
-  Github, Triangle, Settings, Sparkles
+  Github, Rocket, Settings, Sparkles
 } from "lucide-react";
 import { useApp } from "../context/AppContext";
 
 const items = [
   ["Dashboard", "/dashboard", LayoutDashboard],
   ["Create Project", "/create-project", Plus],
+   ["Templates", "/templates", Sparkles],
   ["My Projects", "/projects", FolderKanban],
+ 
   ["GitHub Integration", "/github", Github],
-  ["Vercel Deployment", "/vercel", Triangle],
+  ["Deployment", "/deployments", Rocket],
   ["Settings", "/settings", Settings]
 ];
 

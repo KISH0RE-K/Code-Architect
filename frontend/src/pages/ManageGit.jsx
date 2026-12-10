@@ -31,7 +31,7 @@
   } from "react-router-dom";
 
   import PageHeader from "../components/PageHeader";
-  import { useApp } from "../context/AppContext";
+  import { useApp, isProjectOwner } from "../context/AppContext";
 
   import {
     integrationApi,
@@ -91,6 +91,14 @@
     const [projectLoading, setProjectLoading] = useState(
       !contextProject
     );
+
+    // Shared projects cannot be managed on GitHub by collaborators.
+    useEffect(() => {
+      if (project?.id && !isProjectOwner(project)) {
+        notify("Only the project owner can manage GitHub for this project.", "warning");
+        navigate(`/projects/${project.id}`, { replace: true });
+      }
+    }, [project, navigate, notify]);
 
     const [commits, setCommits] = useState([]);
     const [branches, setBranches] = useState([]);

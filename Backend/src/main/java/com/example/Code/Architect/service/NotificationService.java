@@ -6,6 +6,7 @@ import com.example.Code.Architect.entity.Project;
 import com.example.Code.Architect.repository.NotificationRepository;
 import com.example.Code.Architect.repository.ProjectRepository;
 import com.example.Code.Architect.security.CurrentUserProvider;
+
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -29,10 +30,7 @@ public class NotificationService {
     }
 
     @Transactional
-    public void log(
-            Long projectId,
-            String title,
-            String message) {
+    public void log(Long projectId, String title, String message) {
 
         Long userId = currentUserProvider.getCurrentUserId();
 
@@ -56,12 +54,22 @@ public class NotificationService {
         );
     }
 
+    /** Notification for a specific user (e.g. the invitee), not the current user. */
+    @Transactional
+    public void notifyUser(Long userId, Long projectId, String projectName, String title, String message) {
+        if (userId == null) return;
+        notificationRepository.save(
+                new Notification(userId, projectId, projectName, title, message)
+        );
+    }
+
     @Transactional
     public void deleteForProject(Long projectId) {
         notificationRepository.deleteByProjectId(projectId);
     }
 
     public List<Notification> getMyNotifications() {
+
         Long userId = currentUserProvider.getCurrentUserId();
 
         return notificationRepository
@@ -70,6 +78,7 @@ public class NotificationService {
 
     @Transactional
     public void markAsRead(Long notificationId) {
+
         Long userId = currentUserProvider.getCurrentUserId();
 
         Notification notification = notificationRepository
@@ -85,11 +94,38 @@ public class NotificationService {
 
     @Transactional
     public void markAllAsRead() {
+
         Long userId = currentUserProvider.getCurrentUserId();
 
         List<Notification> unread =
                 notificationRepository.findByUserIdAndReadFalse(userId);
 
         unread.forEach(item -> item.setRead(true));
+    }
+
+    // Delete an individual notification
+    @Transactional
+    public void deleteNotification(Long notificationId) {
+
+        Long userId = currentUserProvider.getCurrentUserId();
+
+        Notification notification = notificationRepository
+                .findByIdAndUserId(notificationId, userId)
+                .orElseThrow(() ->
+                        new IllegalArgumentException(
+                                "Notification not found"
+                        )
+                );
+
+        notificationRepository.delete(notification);
+    }
+
+    // Clear all notifications for the logged-in user
+    @Transactional
+    public void clearAllNotifications() {
+
+        Long userId = currentUserProvider.getCurrentUserId();
+
+        notificationRepository.deleteByUserId(userId);
     }
 }

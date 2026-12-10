@@ -11,4 +11,6 @@ public interface ProjectMemberRepository extends JpaRepository<ProjectMember, Lo
     List<ProjectMember> findByProjectIdOrderByCreatedAtAsc(Long projectId);
 
     Optional<ProjectMember> findByProjectIdAndUserId(Long projectId, Long userId);
+
+    List<ProjectMember> findByUserIdAndStatus(Long userId, String status);
 }

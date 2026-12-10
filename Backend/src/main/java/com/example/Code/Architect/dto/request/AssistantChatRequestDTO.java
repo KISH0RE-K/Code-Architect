@@ -20,8 +20,16 @@ public record AssistantChatRequestDTO(
         String activeFileContent,
 
         @Size(max = 20, message = "Conversation history is too long")
-        List<@Valid Turn> history
+        List<@Valid Turn> history,
+
+        // ASK, EDIT, DEBUG or ADD_FEATURE (optional)
+        @Size(max = 20) String mode
 ) {
+
+    public AssistantChatRequestDTO(String message, String activeFilePath,
+                                   String activeFileContent, List<Turn> history) {
+        this(message, activeFilePath, activeFileContent, history, null);
+    }
 
     public record Turn(
             @Size(max = 20) String role,

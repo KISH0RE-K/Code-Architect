@@ -9,4 +9,6 @@ public interface TestRunRepository extends JpaRepository<TestRun, Long> {
     List<TestRun> findByProjectIdOrderByCreatedAtDesc(Long projectId);
 
     void deleteByProjectId(Long projectId);
+
+    java.util.Optional<TestRun> findFirstByProjectIdOrderByCreatedAtDesc(Long projectId);
 }

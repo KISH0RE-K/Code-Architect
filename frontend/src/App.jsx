@@ -3,16 +3,23 @@ import React from "react";
 import {
   Navigate,
   Route,
-  Routes
+  Routes,
+  useParams
 } from "react-router-dom";
 
 import { useApp } from "./context/AppContext";
 import AppLayout from "./layout/AppLayout";
 import Toast from "./components/Toast";
 import AiLimitDialog from "./components/AiLimitDialog";
-import { ForgotPassword, ResetPassword, VerifyEmail } from "./pages/AccountRecovery";
-import OAuthCallback from "./pages/OAuthCallback";
 
+import {
+  ForgotPassword,
+  ResetPassword,
+  VerifyEmail
+} from "./pages/AccountRecovery";
+
+import OAuthCallback from "./pages/OAuthCallback";
+import DeploymentHistoryPage from "./pages/DeploymentHistoryPage";
 import Landing from "./pages/Landing";
 import Login from "./pages/Login";
 import Register from "./pages/Register";
@@ -27,13 +34,27 @@ import Vercel from "./pages/Vercel";
 import ManageVercel from "./pages/ManageVercel";
 import Settings from "./pages/Settings";
 import Help from "./pages/Help";
+import Templates from "./pages/Templates";
 
 function Protected({ children }) {
   const { user } = useApp();
 
-  return user
-    ? <AppLayout>{children}</AppLayout>
-    : <Navigate to="/login" replace />;
+  return user ? (
+    <AppLayout>{children}</AppLayout>
+  ) : (
+    <Navigate to="/login" replace />
+  );
+}
+
+function LegacyManageDeploymentRedirect() {
+  const { id } = useParams();
+
+  return (
+    <Navigate
+      to={`/deployments/manage/${id}`}
+      replace
+    />
+  );
 }
 
 export default function App() {
@@ -42,33 +63,49 @@ export default function App() {
   return (
     <>
       <Routes>
-        <Route
-          path="/"
-          element={<Landing />}
-        />
+        <Route path="/" element={<Landing />} />
 
         <Route
           path="/login"
           element={
-            user
-              ? <Navigate to="/dashboard" replace />
-              : <Login />
+            user ? (
+              <Navigate to="/dashboard" replace />
+            ) : (
+              <Login />
+            )
           }
         />
 
         <Route
           path="/register"
           element={
-            user
-              ? <Navigate to="/dashboard" replace />
-              : <Register />
+            user ? (
+              <Navigate to="/dashboard" replace />
+            ) : (
+              <Register />
+            )
           }
         />
 
-        <Route path="/forgot-password" element={<ForgotPassword />} />
-        <Route path="/reset-password" element={<ResetPassword />} />
-        <Route path="/verify-email" element={<VerifyEmail />} />
-        <Route path="/oauth/callback" element={<OAuthCallback />} />
+        <Route
+          path="/forgot-password"
+          element={<ForgotPassword />}
+        />
+
+        <Route
+          path="/reset-password"
+          element={<ResetPassword />}
+        />
+
+        <Route
+          path="/verify-email"
+          element={<VerifyEmail />}
+        />
+
+        <Route
+          path="/oauth/callback"
+          element={<OAuthCallback />}
+        />
 
         <Route
           path="/dashboard"
@@ -134,7 +171,16 @@ export default function App() {
         />
 
         <Route
-          path="/vercel"
+          path="/deployments"
+          element={
+            <Protected>
+              <DeploymentHistoryPage />
+            </Protected>
+          }
+        />
+
+        <Route
+          path="/deployment-settings"
           element={
             <Protected>
               <Vercel />
@@ -143,10 +189,29 @@ export default function App() {
         />
 
         <Route
-          path="/vercel/manage/:id"
+          path="/deployments/manage/:id"
           element={
             <Protected>
               <ManageVercel />
+            </Protected>
+          }
+        />
+
+        <Route
+          path="/vercel"
+          element={<Navigate to="/deployments" replace />}
+        />
+
+        <Route
+          path="/vercel/manage/:id"
+          element={<LegacyManageDeploymentRedirect />}
+        />
+
+        <Route
+          path="/templates"
+          element={
+            <Protected>
+              <Templates />
             </Protected>
           }
         />

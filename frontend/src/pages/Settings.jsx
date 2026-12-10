@@ -10,6 +10,7 @@ import {
   Sparkles,
   Github,
   Triangle,
+  Server,
   Eye,
   EyeOff,
   Camera,
@@ -30,7 +31,8 @@ import { profileApi, credentialApi } from "../services/api";
 const initialCredentials = {
   geminiKey: "",
   githubToken: "",
-  vercelToken: ""
+  vercelToken: "",
+  renderApiKey: ""
 };
 
 function IntegrationCard({
@@ -41,10 +43,11 @@ function IntegrationCard({
   editing,
   onEdit,
   highlighted,
+  id,
   children
 }) {
   return (
-    <section className={`account-card ${highlighted ? "account-highlight" : ""}`} id={`settings-${title.split(" ").pop().toLowerCase()}`}>
+    <section className={`account-card ${highlighted ? "account-highlight" : ""}`} id={id || `settings-${title.split(" ").pop().toLowerCase()}`}>
       <div className="account-card-header">
         <div className="account-integration-icon">
           <Icon size={21} />
@@ -113,7 +116,8 @@ export default function Settings() {
   const [connectionStatus, setConnectionStatus] = useState({
     gemini: false,
     github: false,
-    vercel: false
+    vercel: false,
+    render: false
   });
 
   const [editingIntegration, setEditingIntegration] = useState(null);
@@ -161,6 +165,11 @@ export default function Settings() {
             credentialResult?.vercelConnected ??
             credentialResult?.vercelConfigured ??
             credentialResult?.vercel
+          ),
+          render: Boolean(
+            credentialResult?.renderConnected ??
+            credentialResult?.renderConfigured ??
+            credentialResult?.render
           )
         });
       } catch (error) {
@@ -178,14 +187,35 @@ export default function Settings() {
     };
   }, []);
 
-  // Arrived from the AI limit notice: scroll to and highlight the field to change.
+  // Deep-link from the quota warning:
+  // /settings?highlight=gemini opens the Gemini Access token editor.
   useEffect(() => {
     if (loading || !highlight) return;
-    if (highlight === "gemini") setEditingIntegration("gemini");
-    const target = document.getElementById(highlight === "tokens" ? "settings-ai-tokens" : `settings-${highlight}`);
+
+    if (highlight === "gemini") {
+      setEditingIntegration("gemini");
+      const card = document.getElementById("settings-gemini");
+      card?.scrollIntoView({ behavior: "smooth", block: "center" });
+      return;
+    }
+
+    // Keep the existing AI output token limit deep-link behavior separate.
+    const target = document.getElementById(
+      highlight === "tokens" ? "settings-ai-tokens" : `settings-${highlight}`
+    );
     target?.scrollIntoView({ behavior: "smooth", block: "center" });
-    target?.querySelector("input")?.focus({ preventScroll: true });
   }, [loading, highlight]);
+
+  // Wait until the Gemini editor has rendered, then focus its Access token input.
+  useEffect(() => {
+    if (loading || highlight !== "gemini" || editingIntegration !== "gemini") return;
+
+    const input = document.getElementById("geminiKey");
+    if (input) {
+      input.focus({ preventScroll: true });
+      input.select();
+    }
+  }, [loading, highlight, editingIntegration]);
 
   const saveAiTokens = async event => {
     event.preventDefault();
@@ -323,11 +353,12 @@ export default function Settings() {
     setVisibleFields({});
   };
 
-  const saveIntegration = async () => {
+    const saveIntegration = async () => {
     const hasValue =
       (editingIntegration === "gemini" && credentials.geminiKey.trim()) ||
       (editingIntegration === "github" && credentials.githubToken.trim()) ||
-      (editingIntegration === "vercel" && credentials.vercelToken.trim());
+      (editingIntegration === "vercel" && credentials.vercelToken.trim()) ||
+      (editingIntegration === "render" && credentials.renderApiKey.trim());
 
     if (!hasValue) {
       notify("Enter a token before saving.");
@@ -348,10 +379,18 @@ export default function Settings() {
       payload.vercelToken = credentials.vercelToken.trim();
     }
 
+    if (editingIntegration === "render") {
+      payload.renderApiKey = credentials.renderApiKey.trim();
+    }
+
     try {
       setSavingCredentials(true);
 
       await credentialApi.save(payload);
+
+      if (editingIntegration === "gemini") {
+        window.dispatchEvent(new Event("codearchitect:ai-usage-refresh"));
+      }
 
       const result = await credentialApi.status();
 
@@ -364,6 +403,9 @@ export default function Settings() {
         ),
         vercel: Boolean(
           result?.vercelConnected ?? result?.vercelConfigured ?? result?.vercel
+        ),
+        render: Boolean(
+          result?.renderConnected ?? result?.renderConfigured ?? result?.render
         )
       });
 
@@ -603,6 +645,7 @@ export default function Settings() {
             <div className="account-integrations">
               <IntegrationCard
                 title="Google Gemini"
+                id="settings-gemini"
                 description="AI-powered code generation and assistance."
                 icon={Sparkles}
                 connected={connectionStatus.gemini}
@@ -705,6 +748,33 @@ export default function Settings() {
                       {connectionStatus.vercel
                         ? "Access token securely stored"
                         : "No Vercel token configured"}
+                    </span>
+                  </div>
+                )}
+              </IntegrationCard>
+
+              <IntegrationCard
+                title="Render"
+                description="Deploy your generated backend services to Render."
+                icon={Server}
+                connected={connectionStatus.render}
+                editing={editingIntegration === "render"}
+                onEdit={() => openIntegrationEditor("render")}
+                highlighted={highlight === "render"}
+              >
+                {editingIntegration === "render" ? (
+                  renderCredentialEditor(
+                    "render",
+                    "renderApiKey",
+                    "Enter your Render API key"
+                  )
+                ) : (
+                  <div className="account-token-summary">
+                    <LockKeyhole size={15} />
+                    <span>
+                      {connectionStatus.render
+                        ? "API key securely stored"
+                        : "No Render API key configured"}
                     </span>
                   </div>
                 )}

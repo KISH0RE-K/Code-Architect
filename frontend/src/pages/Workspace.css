@@ -78,6 +78,9 @@
 .ws-ai-context small { color:#8b70c2; font-size:13px; }
 .ws-ai-context b { color:#354052; font-size:14px; }
 .ws-ai-chat { flex:1; min-height:0; overflow:auto; padding:10px 12px; }
+.ws-chat-status { display:flex; align-items:center; gap:8px; margin:8px 0; padding:10px; border-radius:8px; background:#f5f2fc; color:#7252a8; font-size:12px; }
+.ws-chat-status-error { justify-content:space-between; background:#fff1f2; color:#a43d4a; }
+.ws-chat-status button { border:0; background:transparent; color:#7044bd; font-weight:700; cursor:pointer; }
 .ws-ai-welcome { display:flex; flex-direction:column; align-items:center; gap:9px; padding:16px 4px; text-align:center; color:#8251d2; }
 .ws-ai-welcome b { color:#354052; font-size:14.5px; }
 .ws-ai-welcome p { margin:0 0 7px; color:#8b94a3; font-size:13px; line-height:1.6; }
@@ -220,5 +223,519 @@ body.workspace-is-resizing { cursor:col-resize !important; user-select:none !imp
     min-width: 0;
     max-width: none;
     flex: 0 0 min(88vw, 340px);
+  }
+}
+
+
+/* Priority 4 — workspace layout and responsive Explorer behavior */
+.workspace-page, .workspace-shell, .workspace-main,
+.workspace-sidebar, .workspace-editor, .workspace-ai,
+.ws-file-tree, .ws-code-area, .ws-ai-chat { min-width: 0; }
+.workspace-page { width: 100%; max-width: 100%; overflow-x: hidden; }
+.workspace-shell { width: 100%; max-width: 1600px; }
+.workspace-main { position: relative; display: flex; flex-flow: row nowrap; width: 100%; min-width: 0; overflow: hidden; }
+.workspace-main > .workspace-sidebar { position: relative; inset: auto; z-index: 1; flex: 0 0 var(--explorer-width,280px); width: var(--explorer-width,280px); min-width: 210px; max-width: 520px; transform: none; visibility: visible; }
+.workspace-main > .workspace-resizer { display: block; flex: 0 0 7px; width: 7px; }
+.workspace-main > .workspace-editor { flex: 1 1 0%; width: 0; min-width: 0; max-width: none; }
+.workspace-main > .workspace-ai { flex: 0 0 320px; width: 320px; min-width: 280px; max-width: 38%; }
+.ws-editor-header { position: relative; z-index: 2; }
+.ws-editor-actions { display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; min-width: 0; }
+.ws-mobile-backdrop { display: none; }
+.ws-tree-row { min-width: 0; }
+.ws-tree-row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+@media (max-width: 1100px) and (min-width: 901px) {
+  .workspace-main > .workspace-sidebar { flex-basis: 230px; width: 230px; min-width: 190px; }
+  .workspace-main > .workspace-ai { flex-basis: 280px; width: 280px; min-width: 250px; }
+  .ws-editor-header { flex-wrap: wrap; height: auto; min-height: 48px; }
+  .ws-editor-actions { flex-wrap: wrap; justify-content: flex-end; }
+}
+
+@media (max-width: 900px) {
+  .workspace-page { padding: 14px 10px 22px; }
+  .workspace-main { height: calc(100dvh - 250px); min-height: 430px; }
+  .workspace-main > .workspace-sidebar {
+    position: absolute; z-index: 42; inset: 0 auto 0 0;
+    display: flex; width: min(84vw,330px) !important; min-width: 0;
+    max-width: none; flex: 0 0 min(84vw,330px);
+    background: #fff; box-shadow: 12px 0 28px rgba(20,30,50,.16);
+    transform: translateX(-105%); visibility: hidden;
+    transition: transform .22s ease, visibility .22s ease;
+  }
+  .workspace-main > .workspace-sidebar.mobile-open { transform: translateX(0); visibility: visible; }
+  .workspace-main > .workspace-resizer { display: none; }
+  .workspace-main > .workspace-editor { flex: 1 1 100%; width: 100%; min-width: 0; }
+  .workspace-main > .workspace-ai {
+    position: absolute; z-index: 35; inset: 0 0 0 auto;
+    width: min(88vw,350px); min-width: 0; max-width: none;
+    flex: 0 0 min(88vw,350px); box-shadow: -12px 0 28px rgba(20,30,50,.14);
+  }
+  .ws-mobile-backdrop {
+    display: block; position: absolute; z-index: 40; inset: 0;
+    width: 100%; height: 100%; padding: 0; border: 0;
+    background: rgba(22,28,42,.34); cursor: pointer;
+  }
+  .workspace-toolbar { min-height: 50px; height: auto; padding: 7px 10px; }
+  .ws-editor-header { min-height: 50px; height: auto; flex: 0 0 auto; padding: 6px 8px; }
+  .ws-editor-actions { flex-wrap: wrap; justify-content: flex-end; }
+}
+
+@media (max-width: 620px) {
+  .workspace-page { padding: 10px 7px 18px; }
+  .workspace-main { height: calc(100dvh - 220px); min-height: 410px; }
+  .workspace-page-top { align-items: flex-start; flex-direction: column; gap: 8px; }
+  .ws-top-links { display: flex; flex-wrap: wrap; gap: 6px; }
+  .ws-editor-header { align-items: center; gap: 5px; }
+  .ws-editor-actions { flex: 1 1 auto; gap: 4px; }
+  .ws-action-button, .ws-assistant-toggle, .ws-primary-button { min-height: 30px; padding: 5px 7px; font-size: 12px; }
+  .ws-file-path { padding: 0 9px; }
+  .ws-code-input { padding: 12px; font-size: 13px; }
+  .ws-editor-footer { padding: 0 8px; font-size: 11px; }
+  .workspace-main > .workspace-ai { width: 100%; }
+}
+@media (max-width: 380px) {
+  .ws-editor-actions { gap: 3px; }
+  .ws-action-button, .ws-assistant-toggle { padding: 5px; }
+  .ws-status { max-width: 110px; overflow: hidden; text-overflow: ellipsis; }
+}
+
+
+/* Header action placement: History, AI Assistant and Preview share the project breadcrumb row. */
+.workspace-toolbar {
+  justify-content: flex-start;
+  gap: 12px;
+  min-width: 0;
+}
+.ws-toolbar-left {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.ws-toolbar-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 7px;
+  flex: 0 0 auto;
+  min-width: 0;
+}
+.workspace-toolbar > .ws-status {
+  margin-left: auto;
+  flex: 0 0 auto;
+}
+@media (max-width: 900px) {
+  .workspace-toolbar {
+    overflow-x: auto;
+    scrollbar-width: thin;
+  }
+  .ws-toolbar-left,
+  .ws-toolbar-actions,
+  .workspace-toolbar > .ws-status {
+    flex-shrink: 0;
+  }
+}
+@media (max-width: 620px) {
+  .workspace-toolbar {
+    gap: 7px;
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+  .ws-toolbar-actions {
+    gap: 4px;
+  }
+  .ws-toolbar-actions .ws-action-button,
+  .ws-toolbar-actions .ws-assistant-toggle {
+    min-height: 30px;
+    padding: 5px 7px;
+    font-size: 11px;
+  }
+}
+/* Project activity logs */
+
+.ws-logs-modal {
+  width: min(760px, calc(100vw - 28px));
+  max-width: 760px;
+}
+
+.ws-logs-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding-right: 28px;
+  margin-bottom: 18px;
+}
+
+.ws-logs-heading h2 {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 0;
+}
+
+.ws-logs-heading p {
+  margin: 7px 0 0;
+  color: #788195;
+  font-size: 13px;
+}
+
+.ws-logs-list {
+  max-height: min(60vh, 520px);
+  overflow-y: auto;
+  border-top: 1px solid #e8ebf0;
+}
+
+.ws-log-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 15px 4px;
+  border-bottom: 1px solid #edf0f4;
+}
+
+.ws-log-icon {
+  width: 35px;
+  height: 35px;
+  flex: 0 0 35px;
+  display: grid;
+  place-items: center;
+  border-radius: 9px;
+  background: #f1edfc;
+  color: #7138d5;
+}
+
+.ws-log-icon.delete {
+  background: #fff0f0;
+  color: #d04444;
+}
+
+.ws-log-icon.restore {
+  background: #eaf3ff;
+  color: #3478c8;
+}
+
+.ws-log-content {
+  flex: 1;
+  min-width: 0;
+}
+
+.ws-log-top {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-bottom: 5px;
+}
+
+.ws-log-top strong {
+  font-size: 12px;
+  color: #344054;
+  letter-spacing: .4px;
+}
+
+.ws-log-source {
+  padding: 3px 7px;
+  border-radius: 5px;
+  background: #f1f3f6;
+  color: #667085;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.ws-log-source.ai {
+  background: #f1edfc;
+  color: #7138d5;
+}
+
+.ws-log-path {
+  display: block;
+  overflow-wrap: anywhere;
+  color: #263247;
+  font-size: 13px;
+}
+
+.ws-log-content p {
+  margin: 4px 0;
+  color: #667085;
+  font-size: 12px;
+}
+
+.ws-log-content small {
+  color: #98a1b1;
+  font-size: 11px;
+}
+
+.ws-logs-list > .ws-empty {
+  min-height: 190px;
+}
+.workspace-main > .workspace-sidebar {
+  position: relative;
+  display: flex;
+  flex: 0 0 280px;
+  width: 280px;
+  min-width: 210px;
+  transform: none;
+  visibility: visible;
+}
+
+.ws-mobile-explorer {
+  display: none !important;
+}
+
+/* =====================================
+   AI Assistant - Welcome UI
+===================================== */
+
+.ws-ai-welcome {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 14px;
+  padding: 18px 12px;
+  text-align: left;
+  color: #344054;
+}
+
+/* Assistant heading */
+.ws-ai-welcome-header {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid #edf0f4;
+}
+
+.ws-ai-welcome-icon {
+  width: 42px;
+  height: 42px;
+  flex: 0 0 42px;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  color: #7138d5;
+  background: #f1eafe;
+}
+
+.ws-ai-welcome-title {
+  flex: 1;
+  min-width: 0;
+}
+
+.ws-ai-welcome-title h3 {
+  margin: 0;
+  color: #252b3b;
+  font-size: 15px;
+  font-weight: 750;
+}
+
+.ws-ai-welcome-title p {
+  margin: 4px 0 0;
+  color: #8992a2;
+  font-size: 12px;
+}
+
+.ws-ai-ready {
+  padding: 5px 8px;
+  border-radius: 20px;
+  color: #16865d;
+  background: #e9f8f0;
+  font-size: 10px;
+  font-weight: 750;
+  white-space: nowrap;
+}
+
+/* Intro text */
+.ws-ai-welcome-intro h3 {
+  margin: 0 0 6px;
+  color: #30384a;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.ws-ai-welcome-intro p {
+  margin: 0;
+  color: #858fa0;
+  font-size: 12.5px;
+  line-height: 1.7;
+}
+
+/* Quick action grid */
+.ws-ai-quick-actions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.ws-ai-quick-action {
+  min-width: 0;
+  min-height: 94px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 10px 5px;
+  border: 1px solid #e8eaf0;
+  border-radius: 11px;
+  background: #fafbfc;
+  color: #344054;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.ws-ai-quick-action:hover {
+  transform: translateY(-2px);
+  border-color: #d7c5fa;
+  background: #f6f1ff;
+  box-shadow: 0 5px 14px rgba(113, 56, 213, 0.08);
+}
+
+.ws-ai-quick-action svg {
+  width: 21px;
+  height: 21px;
+}
+
+.ws-ai-quick-action strong {
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.ws-ai-quick-action small {
+  color: #929aaa;
+  font-size: 10px;
+  text-align: center;
+}
+
+/* Individual action icon colors */
+.ws-ai-quick-action.debug svg {
+  color: #dc6b55;
+}
+
+.ws-ai-quick-action.improve svg {
+  color: #7c3aed;
+}
+
+.ws-ai-quick-action.generate svg {
+  color: #299b75;
+}
+
+/* Mobile responsiveness */
+@media (max-width: 620px) {
+  .ws-ai-welcome {
+    padding: 14px 8px;
+  }
+
+  .ws-ai-quick-actions {
+    gap: 6px;
+  }
+
+  .ws-ai-quick-action {
+    min-height: 86px;
+    padding: 8px 3px;
+  }
+
+  .ws-ai-welcome-title h3 {
+    font-size: 14px;
+  }
+
+  .ws-ai-ready {
+    font-size: 9px;
+    padding: 4px 6px;
+  }
+}
+@media (max-width: 900px) {
+  .workspace-main > .workspace-sidebar {
+    position: relative;
+    display: flex;
+    flex: 0 0 240px;
+    width: 240px;
+    min-width: 200px;
+    transform: none;
+    visibility: visible;
+  }
+
+  .workspace-main:not(:has(.workspace-sidebar)) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+/* Explorer open/close toggle */
+.ws-explorer-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.ws-explorer-toggle:hover {
+  background: var(--surface-hover, #eef2f7);
+}
+
+/* Explorer hidden: editor takes available space */
+.workspace-main:not(:has(.workspace-sidebar)) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.workspace-main:not(:has(.workspace-sidebar)) .workspace-editor {
+  width: 100%;
+  min-width: 0;
+}
+
+/* AI Assistant - Ask / Edit / Debug segmented tabs */
+.ws-ai-modes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+  margin: 10px 12px;
+  padding: 4px;
+  border: 1px solid #e9e5f2;
+  border-radius: 10px;
+  background: #f7f5fa;
+}
+
+.ws-ai-modes button {
+  min-width: 0;
+  min-height: 36px;
+  padding: 8px 5px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: #737b8c;
+  font-size: 13px;
+  font-weight: 650;
+  cursor: pointer;
+  transition: background 0.2s ease, color 0.2s ease,
+              box-shadow 0.2s ease, border-color 0.2s ease;
+}
+
+.ws-ai-modes button:hover:not(:disabled):not(.active) {
+  color: #7138d5;
+  background: #eee8fa;
+}
+
+.ws-ai-modes button.active {
+  color: #7138d5;
+  background: #ffffff;
+  border-color: #e5daf9;
+  box-shadow: 0 2px 5px rgba(60, 40, 90, 0.08);
+  font-weight: 750;
+}
+
+.ws-ai-modes button:focus-visible {
+  outline: 2px solid #a78bfa;
+  outline-offset: 2px;
+}
+
+.ws-ai-modes button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+@media (max-width: 620px) {
+  .ws-ai-modes {
+    margin: 8px 9px;
+  }
+
+  .ws-ai-modes button {
+    min-height: 34px;
+    font-size: 12px;
   }
 }

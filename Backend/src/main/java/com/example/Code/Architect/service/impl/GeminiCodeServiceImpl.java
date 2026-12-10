@@ -23,13 +23,18 @@ import org.slf4j.LoggerFactory;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientResponseException;
+import org.springframework.web.server.ResponseStatusException;
 
+import java.net.ProxySelector;
 import java.net.http.HttpClient;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -94,12 +99,12 @@ public class GeminiCodeServiceImpl implements GeminiCodeService {
     @Value("${codearchitect.gemini.mock-enabled:false}")
     private boolean mockEnabled;
 
-    @Value("${codearchitect.gemini.model:gemini-2.5-flash}")
+    @Value("${codearchitect.gemini.model:gemini-3.8-flash}")
     private String model;
 
     // Comma-separated fallback models. They are tried after retryable API
     // failures and after a RECITATION response plus one revised-prompt retry.
-    @Value("${codearchitect.gemini.fallback-models:gemini-2.5-flash-lite}")
+    @Value("${codearchitect.gemini.fallback-models:gemini-3.5-flash-lite}")
     private String fallbackModels;
 
     @Value("${GEMINI_API_KEY:}")
@@ -108,6 +113,7 @@ public class GeminiCodeServiceImpl implements GeminiCodeService {
     private static final int MAX_MODEL_OUTPUT_TOKENS = 65536;
 
     private final RestClient restClient;
+    private final RestClient assistantRestClient;
     private final ObjectMapper objectMapper;
     private final UserCredentialsService credentialsService;
     private final CurrentUserProvider currentUserProvider;
@@ -128,6 +134,8 @@ public class GeminiCodeServiceImpl implements GeminiCodeService {
         this.userRepository = userRepository;
 
         HttpClient httpClient = HttpClient.newBuilder()
+                .version(HttpClient.Version.HTTP_1_1)
+                .proxy(ProxySelector.getDefault())
                 .connectTimeout(Duration.ofSeconds(15))
                 .build();
 
@@ -138,6 +146,15 @@ public class GeminiCodeServiceImpl implements GeminiCodeService {
 
         this.restClient = RestClient.builder()
                 .requestFactory(requestFactory)
+                .build();
+
+        // Workspace chat must finish before the browser / hosting proxy gives up.
+        // Keep this shorter than the general code-generation timeout.
+        JdkClientHttpRequestFactory assistantRequestFactory =
+                new JdkClientHttpRequestFactory(httpClient);
+        assistantRequestFactory.setReadTimeout(Duration.ofSeconds(75));
+        this.assistantRestClient = RestClient.builder()
+                .requestFactory(assistantRequestFactory)
                 .build();
     }
 
@@ -603,7 +620,44 @@ public class GeminiCodeServiceImpl implements GeminiCodeService {
 
         ensureApiKeyPresent();
 
-        return callGeminiRaw(prompt, 16384);
+        // Workspace prompts are deliberately bounded and use one provider
+        // attempt. Retrying several models with a 120-second timeout can keep
+        // one HTTP request open for many minutes and trigger proxy/500 errors.
+        try {
+            return callGeminiWithModel(
+                    prompt,
+                    8192,
+                    model,
+                    assistantRestClient,
+                    1
+            );
+        } catch (FallbackEligibleGeminiException ex) {
+            String detail = ex.getMessage() == null ? "Gemini did not respond in time." : ex.getMessage();
+            if (detail.contains("HTTP 429")) {
+                throw new AiLimitException(AiLimitException.Kind.API_QUOTA,
+                        "Gemini rate limit reached. Please wait briefly or use another API key.");
+            }
+            if (hasCause(ex, ResourceAccessException.class)
+                    || detail.toLowerCase().contains("timeout")) {
+                throw new ResponseStatusException(
+                        HttpStatus.GATEWAY_TIMEOUT,
+                        "Gemini took too long to respond. Try a smaller change or send the request again.",
+                        ex
+                );
+            }
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_GATEWAY,
+                    "Gemini is temporarily unavailable. Please try again in a moment. Details: " + detail,
+                    ex
+            );
+        }
+    }
+
+    private boolean hasCause(Throwable error, Class<? extends Throwable> type) {
+        for (Throwable current = error; current != null; current = current.getCause()) {
+            if (type.isInstance(current)) return true;
+        }
+        return false;
     }
 
     // =========================================================
@@ -829,6 +883,17 @@ public class GeminiCodeServiceImpl implements GeminiCodeService {
                         generatedFiles.size(), allFilePaths.size(),
                         "Generated " + generatedFiles.size() + " of "
                                 + allFilePaths.size() + " files.");
+            }
+
+            if (isReactFrontend(config)) {
+                repairMissingRelativeImports(
+                        project,
+                        config,
+                        blueprintJson,
+                        allFilePaths,
+                        generatedFiles,
+                        generatedPaths
+                );
             }
 
             if (generatedFiles.size() != allFilePaths.size()) {
@@ -1076,9 +1141,8 @@ public class GeminiCodeServiceImpl implements GeminiCodeService {
                 addModelIfMissing(modelsToTry, fallback);
             }
         }
-        addModelIfMissing(modelsToTry, "gemini-2.5-flash");
-        addModelIfMissing(modelsToTry, "gemini-2.5-flash-lite");
-        addModelIfMissing(modelsToTry, "gemini-2.0-flash");
+        addModelIfMissing(modelsToTry, "gemini-3.8-flash");
+        addModelIfMissing(modelsToTry, "gemini-3.5-flash-lite");
 
         List<String> failures = new ArrayList<>();
         for (String candidateModel : modelsToTry) {
@@ -1154,6 +1218,15 @@ public class GeminiCodeServiceImpl implements GeminiCodeService {
             String prompt,
             int maxOutputTokens,
             String candidateModel) {
+        return callGeminiWithModel(prompt, maxOutputTokens, candidateModel, restClient, MAX_RETRIES);
+    }
+
+    private String callGeminiWithModel(
+            String prompt,
+            int maxOutputTokens,
+            String candidateModel,
+            RestClient client,
+            int maxAttempts) {
 
         String url = "https://generativelanguage.googleapis.com/v1beta/models/"
                 + candidateModel + ":generateContent";
@@ -1170,9 +1243,9 @@ public class GeminiCodeServiceImpl implements GeminiCodeService {
         long backoffMs = 1500L;
         String requestKey = resolveApiKey();
 
-        for (int attempt = 1; attempt <= MAX_RETRIES; attempt++) {
+        for (int attempt = 1; attempt <= maxAttempts; attempt++) {
             try {
-                String rawResponse = restClient.post()
+                String rawResponse = client.post()
                         .uri(url)
                         .header("x-goog-api-key", requestKey)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -1247,7 +1320,7 @@ public class GeminiCodeServiceImpl implements GeminiCodeService {
                 String responseBody = ex.getResponseBodyAsString();
                 if (responseBody.length() > 1000) responseBody = responseBody.substring(0, 1000);
                 log.warn("Gemini model '{}' HTTP {} on attempt {}/{}: {} | body: {}",
-                        candidateModel, status, attempt, MAX_RETRIES, ex.getStatusText(), responseBody);
+                        candidateModel, status, attempt, maxAttempts, ex.getStatusText(), responseBody);
 
                 if (!retryable && (status == 401 || status == 403
                         || responseBody.contains("API_KEY_INVALID")
@@ -1268,23 +1341,26 @@ public class GeminiCodeServiceImpl implements GeminiCodeService {
                             "Gemini API error (" + status + "): " + ex.getStatusText()
                                     + (responseBody.isBlank() ? "" : " - " + responseBody), ex);
                 }
-                if (attempt == MAX_RETRIES) {
+                if (attempt == maxAttempts) {
                     throw new FallbackEligibleGeminiException(
                             "HTTP " + status + " " + ex.getStatusText(), ex);
                 }
 
             } catch (ResourceAccessException ex) {
+                Throwable root = ex.getMostSpecificCause();
+                String detail = root.getClass().getSimpleName()
+                        + (root.getMessage() != null ? ": " + root.getMessage() : "");
                 log.warn("Gemini model '{}' network/timeout error on attempt {}/{}: {}",
-                        candidateModel, attempt, MAX_RETRIES, ex.getMessage());
-                if (attempt == MAX_RETRIES) {
+                        candidateModel, attempt, maxAttempts, detail, ex);
+                if (attempt == maxAttempts) {
                     throw new FallbackEligibleGeminiException(
-                            "network/timeout error: " + ex.getMessage(), ex);
+                            "network/timeout error (" + detail + ")", ex);
                 }
 
             } catch (RetryableGeminiException ex) {
                 log.warn("Gemini model '{}' retryable response issue on attempt {}/{}: {}",
-                        candidateModel, attempt, MAX_RETRIES, ex.getMessage());
-                if (attempt == MAX_RETRIES) {
+                        candidateModel, attempt, maxAttempts, ex.getMessage());
+                if (attempt == maxAttempts) {
                     throw new FallbackEligibleGeminiException(ex.getMessage(), ex);
                 }
 
@@ -1447,4 +1523,220 @@ public class GeminiCodeServiceImpl implements GeminiCodeService {
 
         return files;
     }
+
+    private void repairMissingRelativeImports(
+            Project project,
+            ProjectConfig config,
+            String blueprintJson,
+            List<String> allFilePaths,
+            List<GeneratedFileDTO> generatedFiles,
+            Set<String> generatedPaths) {
+
+        for (int pass = 1; pass <= 2; pass++) {
+
+            Set<String> missingPaths = findMissingRelativeImports(generatedFiles);
+
+            if (missingPaths.isEmpty()) {
+                log.info("All relative imports resolved.");
+                return;
+            }
+
+            log.warn("Import repair pass {}. Missing modules: {}", pass, missingPaths);
+
+            List<String> pathsToGenerate = new ArrayList<>();
+
+            for (String path : missingPaths) {
+                if (!generatedPaths.contains(path)) {
+                    pathsToGenerate.add(path);
+                }
+            }
+
+            if (pathsToGenerate.isEmpty()) {
+                return;
+            }
+
+            for (int start = 0; start < pathsToGenerate.size(); start += BATCH_SIZE) {
+
+                int end = Math.min(start + BATCH_SIZE, pathsToGenerate.size());
+
+                List<String> batch = new ArrayList<>(
+                        pathsToGenerate.subList(start, end)
+                );
+
+                String repairPrompt = buildBatchPrompt(
+                        project,
+                        config,
+                        blueprintJson,
+                        batch,
+                        generatedFiles
+                ) + "\n\nIMPORTANT: These files are required to resolve missing relative imports. "
+                        + "Generate complete, functional modules matching their importing files. "
+                        + "Preserve existing architecture and exports. Do not create placeholder components.";
+                List<GeneratedFileDTO> repairedFiles;
+
+                try {
+                    repairedFiles = requestAndParseBatch(repairPrompt, 100 + pass);
+                } catch (Exception e) {
+                    throw new IllegalStateException(
+                            "Failed to generate missing imported modules: " + e.getMessage(), e
+                    );
+                }
+
+                if (repairedFiles == null || repairedFiles.isEmpty()) {
+                    throw new IllegalStateException(
+                            "Gemini could not generate missing imported modules: " + batch
+                    );
+                }
+
+                Set<String> expected = new HashSet<>(batch);
+                Set<String> returned = new HashSet<>();
+
+                collectBatchFiles(
+                        repairedFiles,
+                        expected,
+                        returned,
+                        generatedPaths,
+                        generatedFiles,
+                        100 + pass
+                );
+
+                Set<String> stillMissing = new HashSet<>(expected);
+                stillMissing.removeAll(returned);
+
+                if (!stillMissing.isEmpty()) {
+                    throw new IllegalStateException(
+                            "Import repair failed. Missing files: " + stillMissing
+                    );
+                }
+
+                for (String path : batch) {
+                    if (!allFilePaths.contains(path)) {
+                        allFilePaths.add(path);
+                    }
+                }
+            }
+        }
+
+        Set<String> remaining = findMissingRelativeImports(generatedFiles);
+
+        if (!remaining.isEmpty()) {
+            throw new IllegalStateException(
+                    "Unresolved relative imports after repair: " + remaining
+            );
+        }
+    }
+
+    private Set<String> findMissingRelativeImports(
+            List<GeneratedFileDTO> generatedFiles) {
+
+        Set<String> existingPaths = new HashSet<>();
+
+        for (GeneratedFileDTO file : generatedFiles) {
+            existingPaths.add(normalizeFilePath(file.getFilePath()));
+        }
+
+        Set<String> missingPaths = new HashSet<>();
+
+        Pattern importPattern = Pattern.compile(
+                "(?:import\\s+(?:[^;]*?\\s+from\\s*)?|"
+                        + "export\\s+[^;]*?\\s+from\\s*|"
+                        + "import\\s*\\()"
+                        + "['\"](\\.{1,2}/[^'\"]+)['\"]"
+        );
+
+        for (GeneratedFileDTO file : generatedFiles) {
+
+            String filePath = normalizeFilePath(file.getFilePath());
+            String content = file.getFileContent();
+
+            if (content == null || !isJavaScriptFile(filePath)) {
+                continue;
+            }
+
+            Matcher matcher = importPattern.matcher(content);
+
+            while (matcher.find()) {
+
+                String importPath = matcher.group(1);
+                String resolved = resolveImportPath(filePath, importPath);
+
+                if (!isImportPresent(resolved, existingPaths)) {
+
+                    String missingPath = hasFileExtension(resolved)
+                            ? resolved
+                            : resolved + ".jsx";
+
+                    missingPaths.add(missingPath);
+                }
+            }
+        }
+
+        return missingPaths;
+    }
+
+    private String resolveImportPath(String sourceFile, String importPath) {
+
+        Path parent = Paths.get(sourceFile).getParent();
+
+        Path resolved = (parent == null
+                ? Paths.get(importPath)
+                : parent.resolve(importPath)).normalize();
+
+        return normalizeFilePath(resolved.toString());
+    }
+
+    private boolean isImportPresent(
+            String importPath,
+            Set<String> existingPaths) {
+
+        if (existingPaths.contains(importPath)) {
+            return true;
+        }
+
+        if (hasFileExtension(importPath)) {
+            return false;
+        }
+
+        String[] extensions = {
+                ".js", ".jsx", ".ts", ".tsx",
+                ".mjs", ".cjs", ".json", ".css"
+        };
+
+        for (String extension : extensions) {
+            if (existingPaths.contains(importPath + extension)) {
+                return true;
+            }
+        }
+
+        String[] indexExtensions = {
+                "/index.js", "/index.jsx",
+                "/index.ts", "/index.tsx"
+        };
+
+        for (String extension : indexExtensions) {
+            if (existingPaths.contains(importPath + extension)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private boolean isJavaScriptFile(String path) {
+        return path.endsWith(".js")
+                || path.endsWith(".jsx")
+                || path.endsWith(".ts")
+                || path.endsWith(".tsx");
+    }
+
+    private boolean hasFileExtension(String path) {
+        int slash = path.lastIndexOf('/');
+        int dot = path.lastIndexOf('.');
+        return dot > slash;
+    }
+
+    private String normalizeFilePath(String path) {
+        return path.replace("\\", "/").replaceAll("^/+", "");
+    }
+
 }

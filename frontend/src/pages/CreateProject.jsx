@@ -1,6 +1,5 @@
-
 import React, { useEffect, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useLocation } from "react-router-dom";
 import {
   ArrowLeft,
   ArrowRight,
@@ -36,8 +35,9 @@ const types = [
 ];
 
 export default function CreateProject() {
-  const { setProjects, notify } = useApp();
+  const { setProjects, notify, projects = [], reloadProjects } = useApp();
   const navigate = useNavigate();
+  const location = useLocation();
 
   const [creationMode, setCreationMode] = useState(null);
   const [prompt, setPrompt] = useState("");
@@ -60,6 +60,54 @@ export default function CreateProject() {
   ]);
   const [loading, setLoading] = useState(false);
   const [createdId, setCreatedId] = useState("");
+
+  useEffect(() => {
+    reloadProjects();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Unique project name across owned + shared projects (case-insensitive, spaces ignored).
+  const [nameConflict, setNameConflict] = useState("");
+  const [checkingName, setCheckingName] = useState(false);
+
+  const normalizedName = name.trim().replace(/\s+/g, " ").toLowerCase();
+  const nameTaken =
+    Boolean(normalizedName) &&
+    (nameConflict === normalizedName ||
+      (Array.isArray(projects) ? projects : []).some(
+        item =>
+          String(item.id) !== String(createdId) &&
+          String(item.name || "").trim().replace(/\s+/g, " ").toLowerCase() === normalizedName
+      ));
+
+  // Step 1 is mandatory: the name must be unique before moving on.
+  async function goNext() {
+    if (step === 0) {
+      if (!name.trim() || nameTaken) {
+        notify("Project name already exists. Please choose a unique name.", "error");
+        return;
+      }
+
+      setCheckingName(true);
+      try {
+        const result = await projectApi.checkName(name.trim());
+        const value = result?.data ?? result;
+        if (value?.available === false) {
+          setNameConflict(normalizedName);
+          notify("Project name already exists. Please choose a unique name.", "error");
+          return;
+        }
+      } catch (error) {
+        console.error("Name availability check failed:", error);
+      } finally {
+        setCheckingName(false);
+      }
+    }
+
+    if (step === 2) setStep(3);
+    else if (step === 3) create();
+    else setStep(step + 1);
+  }
   const [generationProgress, setGenerationProgress] = useState({
     status: "NOT_STARTED", stage: "waiting", message: "Waiting to start generation.",
     progress: 0, filesGenerated: 0, totalFiles: 0, completed: false
@@ -76,6 +124,42 @@ export default function CreateProject() {
     }
   ]);
   const [assistantSuggestion, setAssistantSuggestion] = useState(null);
+
+useEffect(() => {
+  const template = location.state?.template;
+
+  if (!template) return;
+
+  setName(template.name || "");
+  setDescription(template.description || "");
+  setFeatures(template.features || []);
+  setType(template.type || "Web Application");
+  setArchitecture(template.architecture || "Monolithic");
+  setStack(template.stack || ["React", "Spring Boot", "MySQL"]);
+
+  setCreationMode("manual");
+  setStep(0);
+  setPromptAnalyzed(false);
+
+  notify(
+    `${template.name} template loaded. Review and adjust before generating.`,
+    "success"
+  );
+
+  navigate(location.pathname, {
+    replace: true,
+    state: null
+  });
+}, [location.state, location.pathname, navigate, notify]);
+
+
+  // These are live checks of the current form state, not hard-coded success messages.
+  const preGenerationChecks = [
+    { label: "Project details", passed: Boolean(name.trim() && description.trim()), detail: "Enter a project name and description." },
+    { label: "Technology stack", passed: stack.length > 0, detail: "Select at least one technology." },
+    { label: "Architecture", passed: Boolean(architecture.trim()), detail: "Choose an architecture." },
+    { label: "Project features", passed: features.some(item => String(item).trim()), detail: "Add at least one project feature." }
+  ];
 
   const toggle = t => {
     setStack(v =>
@@ -373,6 +457,12 @@ ${question}`;
       return;
     }
 
+    if (nameTaken) {
+      notify("Project name already exists. Please choose a unique name.", "error");
+      setStep(0);
+      return;
+    }
+
     setLoading(true);
 
     try {
@@ -438,6 +528,15 @@ ${question}`;
       await verifyGeneration(project.id, generationResponse);
       setProjects(previous => [project, ...previous.filter(item => String(item.id) !== String(project.id))]);
     } catch (error) {
+      if (error.response?.status === 409) {
+        setNameConflict(normalizedName);
+        notify(error.response?.data?.message || "Project name already exists. Please choose a unique name.", "error");
+        setGenerationError("");
+        setStep(0);
+        reloadProjects();
+        setLoading(false);
+        return;
+      }
       console.error("Project creation or generation failed:", error);
       const responseBody = error.response?.data;
       const errorMessage = responseBody?.message || responseBody?.error?.message || (typeof responseBody?.error === "string" ? responseBody.error : "") || error.message || "Project generation failed.";
@@ -788,7 +887,15 @@ dashboard, database integration and CRUD operations.`}
                         onChange={e => setName(e.target.value)}
                         placeholder="e.g. Student Management System"
                         required
+                        aria-invalid={nameTaken}
+                        className={nameTaken ? "cp-input-error" : ""}
                       />
+
+                      {nameTaken && (
+                        <small className="cp-field-error" role="alert">
+                          Project name already exists. Please choose a unique name.
+                        </small>
+                      )}
                     </label>
 
                     <label>
@@ -1049,9 +1156,9 @@ dashboard, database integration and CRUD operations.`}
                   <>
                     <div className="section-title">
                       <div>
-                        <h3>Debugging & Validation</h3>
+                        <h3>Pre-generation Validation</h3>
                         <p>
-                          Review pre-generation checks and project readiness.
+                          These checks update from your current project configuration. Generated code is tested after generation.
                         </p>
                       </div>
 
@@ -1059,33 +1166,26 @@ dashboard, database integration and CRUD operations.`}
                     </div>
 
                     <div className="validation-list">
-                      {[
-                        "Project details validated",
-                        "Technology stack selected",
-                        "Architecture configured",
-                        "Project structure ready"
-                      ].map(t => (
-                        <div key={t}>
-                          <CheckCircle2 />
-
+                      {preGenerationChecks.map(check => (
+                        <div key={check.label}>
+                          {check.passed ? <CheckCircle2 /> : <AlertTriangle />}
                           <span>
-                            <b>{t}</b>
-                            <small>Passed · No issues found</small>
+                            <b>{check.label}</b>
+                            <small>{check.passed ? "Ready" : check.detail}</small>
                           </span>
-
-                          <label>Passed</label>
+                          <label>{check.passed ? "Ready" : "Required"}</label>
                         </div>
                       ))}
                     </div>
 
                     <div className="generate-note">
                       <Sparkles />
-
                       <span>
-                        <b>Ready for generation</b>
-
+                        <b>{preGenerationChecks.every(check => check.passed) ? "Configuration ready" : "Complete the required fields"}</b>
                         <small>
-                          Click Generate Project to create your workspace.
+                          {preGenerationChecks.every(check => check.passed)
+                            ? "You can generate the project. Actual source validation happens after files are created."
+                            : "Go back to the previous steps and complete the items marked Required."}
                         </small>
                       </span>
                     </div>
@@ -1181,19 +1281,17 @@ dashboard, database integration and CRUD operations.`}
                       className="button primary"
                       disabled={
                         loading ||
-                        (step === 0 && !name.trim()) ||
+                        checkingName ||
+                        (step === 0 && (!name.trim() || nameTaken)) ||
+                        (step === 3 && nameTaken) ||
                         (step === 3 && loading)
                       }
-                      onClick={() =>
-                        step === 2
-                          ? setStep(3)
-                          : step === 3
-                            ? create()
-                            : setStep(step + 1)
-                      }
+                      onClick={goNext}
                     >
                       {loading
                         ? "Creating Project…"
+                        : checkingName
+                          ? "Checking name…"
                         : step === 2
                           ? "Continue to Debugging"
                           : step === 3

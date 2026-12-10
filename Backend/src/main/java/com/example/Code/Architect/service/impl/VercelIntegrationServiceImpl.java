@@ -1,4 +1,3 @@
-
 package com.example.Code.Architect.service.impl;
 
 import com.example.Code.Architect.constants.ProjectStatus;
@@ -11,23 +10,31 @@ import com.example.Code.Architect.exception.ResourceNotFoundException;
 import com.example.Code.Architect.repository.GeneratedFileRepository;
 import com.example.Code.Architect.repository.ProjectRepository;
 import com.example.Code.Architect.security.CurrentUserProvider;
+import com.example.Code.Architect.service.DeploymentAlertService;
 import com.example.Code.Architect.service.UserCredentialsService;
 import com.example.Code.Architect.service.VercelIntegrationService;
-
-
 import org.springframework.http.MediaType;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientResponseException;
 
-import java.util.LinkedHashMap;
+import java.net.http.HttpClient;
+import java.time.Duration;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 @Service
-public class VercelIntegrationServiceImpl
-        implements VercelIntegrationService {
+public class VercelIntegrationServiceImpl implements VercelIntegrationService {
+
+    private static final Pattern GITHUB_REPO_URL =
+            Pattern.compile("github\\.com[:/]([^/]+)/([^/?#]+?)(?:\\.git)?/?$");
 
     private final ProjectRepository projectRepository;
     private final GeneratedFileRepository generatedFileRepository;
@@ -35,14 +42,21 @@ public class VercelIntegrationServiceImpl
     private final UserCredentialsService credentialsService;
     private final RestClient restClient;
     private final RestClient githubClient;
-    private final com.example.Code.Architect.service.DeploymentAlertService alertService;
+    private final DeploymentAlertService alertService;
+
+    private com.example.Code.Architect.service.ProjectEnvVarService envVarService;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setEnvVarService(com.example.Code.Architect.service.ProjectEnvVarService envVarService) {
+        this.envVarService = envVarService;
+    }
 
     public VercelIntegrationServiceImpl(
             ProjectRepository projectRepository,
             GeneratedFileRepository generatedFileRepository,
             CurrentUserProvider currentUserProvider,
             UserCredentialsService credentialsService,
-            com.example.Code.Architect.service.DeploymentAlertService alertService) {
+            DeploymentAlertService alertService) {
 
         this.alertService = alertService;
         this.projectRepository = projectRepository;
@@ -50,14 +64,23 @@ public class VercelIntegrationServiceImpl
         this.currentUserProvider = currentUserProvider;
         this.credentialsService = credentialsService;
 
+        HttpClient httpClient = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofSeconds(10))
+                .build();
+        JdkClientHttpRequestFactory requestFactory =
+                new JdkClientHttpRequestFactory(httpClient);
+        requestFactory.setReadTimeout(Duration.ofSeconds(30));
+
         this.restClient = RestClient.builder()
                 .baseUrl("https://api.vercel.com")
+                .requestFactory(requestFactory)
                 .build();
 
         this.githubClient = RestClient.builder()
                 .baseUrl("https://api.github.com")
                 .defaultHeader("Accept", "application/vnd.github+json")
                 .defaultHeader("X-GitHub-Api-Version", "2022-11-28")
+                .requestFactory(requestFactory)
                 .build();
     }
 
@@ -69,9 +92,22 @@ public class VercelIntegrationServiceImpl
     public VercelDeploymentResponse deployProject(
             Long projectId,
             VercelDeployRequest request) {
+        return deployForUser(
+                currentUserProvider.getCurrentUserId(),
+                projectId,
+                request,
+                null
+        );
+    }
 
-        Long userId = currentUserProvider.getCurrentUserId();
-        Project project = getOwnedProject(projectId);
+    @Override
+    public VercelDeploymentResponse deployForUser(
+            Long userId,
+            Long projectId,
+            VercelDeployRequest request,
+            String backendApiUrl) {
+
+        Project project = getOwnedProject(projectId, userId);
 
         if (project.getGithubUrl() == null || project.getGithubUrl().isBlank()
                 || !ProjectStatus.GITHUB_PUSHED.equals(project.getGithubStatus())) {
@@ -108,22 +144,20 @@ public class VercelIntegrationServiceImpl
                     "No generated files found. Generate and push the project first.");
         }
 
-        // Reuse the frontend framework/root-directory detection already used
-        // by the UI's existing deployment flow.
-        Map<String, Object> projectSettings =
-                buildProjectSettings(generatedFiles);
+        Map<String, Object> projectSettings = buildProjectSettings(generatedFiles);
 
-        project.setVercelStatus(ProjectStatus.VERCEL_DEPLOYING);
-        project.setFailedStage(null);
-        project.setFailureMessage(null);
-        projectRepository.save(project);
+        projectRepository.updateVercelState(
+                projectId,
+                ProjectStatus.VERCEL_DEPLOYING,
+                projectName,
+                null,
+                null,
+                null
+        );
 
         try {
-            // Resolve the signed-in GitHub user and the repository created by
-            // GitHubIntegrationServiceImpl (same project-name slug).
-            String githubRepositoryName = createProjectSlug(project.getName());
             Map<String, String> githubRepository =
-                    resolveGitHubRepository(githubToken, githubRepositoryName);
+                    resolveGitHubRepository(githubToken, project);
 
             String owner = githubRepository.get("owner");
             String repositoryName = githubRepository.get("name");
@@ -134,8 +168,6 @@ public class VercelIntegrationServiceImpl
                         "GitHub repository ID is missing; cannot create Vercel deployment.");
             }
 
-            // Create or reuse the Vercel project, matching the older working
-            // CodeArchitect flow.
             Map<String, Object> vercelProject =
                     ensureVercelProjectExists(vercelToken, projectName);
 
@@ -145,41 +177,29 @@ public class VercelIntegrationServiceImpl
                         "Vercel did not return a project ID for " + projectName);
             }
 
-            Map<String, Object> gitSource = new LinkedHashMap<>();
-            gitSource.put("type", "github");
-            gitSource.put("org", owner);
-            gitSource.put("repo", repositoryName);
-            // Keep repoId in the format expected by this Vercel API integration.
-            gitSource.put("repoId", repositoryId);
-            gitSource.put("ref", branch);
-
-            Map<String, Object> deploymentRequest = new LinkedHashMap<>();
-            deploymentRequest.put("name", projectName);
-            deploymentRequest.put("project", vercelProjectId);
-            deploymentRequest.put("gitSource", gitSource);
-            deploymentRequest.put("projectSettings", projectSettings);
-
-            if (request == null || request.isProduction()) {
-                deploymentRequest.put("target", "production");
+            String apiUrl = (backendApiUrl != null && !backendApiUrl.isBlank())
+                    ? backendApiUrl.trim()
+                    : project.getRenderLiveUrl();
+            if (apiUrl != null && !apiUrl.isBlank()) {
+                upsertFrontendApiUrlEnvVars(vercelToken, vercelProjectId, apiUrl);
             }
 
-            @SuppressWarnings("unchecked")
-            Map<String, Object> deploymentResponse = restClient.post()
-                    .uri("/v13/deployments?forceNew=1")
-                    .header("Authorization", "Bearer " + vercelToken)
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .body(deploymentRequest)
-                    .retrieve()
-                    .body(Map.class);
+            upsertUserEnvVars(vercelToken, vercelProjectId, projectId);
 
-            if (deploymentResponse == null) {
-                throw new IllegalStateException(
-                        "Vercel returned an empty deployment response.");
-            }
+            Map<String, Object> deploymentResponse = createVercelDeployment(
+                    vercelToken,
+                    projectName,
+                    vercelProjectId,
+                    owner,
+                    repositoryName,
+                    repositoryId,
+                    branch,
+                    projectSettings,
+                    request
+            );
 
             String deploymentId = getText(deploymentResponse, "id");
-            String deploymentUrl =
-                    normalizeUrl(pickDeploymentUrl(deploymentResponse));
+            String deploymentUrl = normalizeUrl(pickDeploymentUrl(deploymentResponse));
             String readyState = getText(deploymentResponse, "readyState");
             String deploymentStatus = getText(deploymentResponse, "status");
 
@@ -188,23 +208,143 @@ public class VercelIntegrationServiceImpl
                         "Vercel did not return a deployment ID.");
             }
 
-            project.setVercelDeploymentId(deploymentId);
-            updateDeploymentLifecycle(project, readyState, deploymentUrl);
-            projectRepository.save(project);
+            String mappedStatus = mapReadyState(readyState);
+            projectRepository.updateVercelState(
+                    projectId,
+                    mappedStatus,
+                    projectName,
+                    deploymentId,
+                    deploymentUrl,
+                    null
+            );
 
             return new VercelDeploymentResponse(
                     deploymentId,
                     projectName,
                     deploymentUrl,
                     deploymentStatus,
-                    readyState);
+                    readyState
+            );
 
         } catch (Exception ex) {
             String message = getErrorMessage(ex);
-            markDeploymentFailed(project, "VERCEL_DEPLOY", message);
+            projectRepository.updateVercelState(
+                    projectId,
+                    ProjectStatus.VERCEL_FAILED,
+                    projectName,
+                    null,
+                    null,
+                    message
+            );
             throw new IllegalStateException(
                     "Vercel GitHub deployment failed: " + message, ex);
         }
+    }
+
+    @Override
+    public VercelDeploymentResponse upsertBackendUrlAndRedeploy(
+            Long userId,
+            Long projectId,
+            VercelDeployRequest request,
+            String backendApiUrl) {
+        return deployForUser(userId, projectId, request, backendApiUrl);
+    }
+
+    private Map<String, Object> createVercelDeployment(
+            String vercelToken,
+            String projectName,
+            String vercelProjectId,
+            String owner,
+            String repositoryName,
+            String repositoryId,
+            String branch,
+            Map<String, Object> projectSettings,
+            VercelDeployRequest request) {
+
+        Map<String, Object> gitSource = new LinkedHashMap<>();
+        gitSource.put("type", "github");
+        gitSource.put("org", owner);
+        gitSource.put("repo", repositoryName);
+        gitSource.put("repoId", repositoryId);
+        gitSource.put("ref", branch);
+
+        Map<String, Object> deploymentRequest = new LinkedHashMap<>();
+        deploymentRequest.put("name", projectName);
+        deploymentRequest.put("project", vercelProjectId);
+        deploymentRequest.put("gitSource", gitSource);
+        deploymentRequest.put("projectSettings", projectSettings);
+
+        if (request == null || request.isProduction()) {
+            deploymentRequest.put("target", "production");
+        }
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> deploymentResponse = restClient.post()
+                .uri("/v13/deployments?forceNew=1")
+                .header("Authorization", "Bearer " + vercelToken)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(deploymentRequest)
+                .retrieve()
+                .body(Map.class);
+
+        if (deploymentResponse == null) {
+            throw new IllegalStateException(
+                    "Vercel returned an empty deployment response.");
+        }
+        return deploymentResponse;
+    }
+
+    private void upsertUserEnvVars(String vercelToken, String vercelProjectId, Long projectId) {
+        if (envVarService == null) return;
+        try {
+            Map<String, String> values = envVarService.resolve(projectId, "FRONTEND");
+            if (values.isEmpty()) return;
+            List<String> targets = List.of("production", "preview", "development");
+            List<Map<String, Object>> body = new ArrayList<>();
+            values.forEach((key, value) -> body.add(
+                    Map.of("key", key, "value", value, "type", "encrypted", "target", targets)));
+            restClient.post()
+                    .uri("/v10/projects/{idOrName}/env?upsert=true", vercelProjectId)
+                    .header("Authorization", "Bearer " + vercelToken)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(body)
+                    .retrieve()
+                    .toBodilessEntity();
+        } catch (Exception ignored) {
+            // Non-fatal: deployment proceeds even if the env upsert is blocked.
+        }
+    }
+
+    private void upsertFrontendApiUrlEnvVars(
+            String vercelToken,
+            String vercelProjectId,
+            String apiUrl) {
+        try {
+            List<String> targets = List.of("production", "preview", "development");
+            List<Map<String, Object>> vars = List.of(
+                    Map.of("key", "VITE_API_URL", "value", apiUrl, "type", "plain", "target", targets),
+                    Map.of("key", "REACT_APP_API_URL", "value", apiUrl, "type", "plain", "target", targets),
+                    Map.of("key", "NEXT_PUBLIC_API_URL", "value", apiUrl, "type", "plain", "target", targets)
+            );
+            restClient.post()
+                    .uri("/v10/projects/{idOrName}/env?upsert=true", vercelProjectId)
+                    .header("Authorization", "Bearer " + vercelToken)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(vars)
+                    .retrieve()
+                    .toBodilessEntity();
+        } catch (Exception ignored) {
+            // Non-fatal: deployment proceeds even if Vercel env upsert is blocked.
+        }
+    }
+
+    private String mapReadyState(String readyState) {
+        if (readyState == null) return ProjectStatus.VERCEL_DEPLOYING;
+        return switch (readyState.toUpperCase()) {
+            case "READY" -> ProjectStatus.VERCEL_DEPLOYED;
+            case "ERROR", "CANCELED", "CANCELLED" -> ProjectStatus.VERCEL_FAILED;
+            default -> ProjectStatus.VERCEL_DEPLOYING;
+        };
     }
 
     // =========================================================
@@ -217,14 +357,11 @@ public class VercelIntegrationServiceImpl
             VercelStatusRequest request) {
 
         Long userId = currentUserProvider.getCurrentUserId();
-
         Project project = getOwnedProject(projectId);
 
         String token = credentialsService.getVercelToken(userId);
-
         if (token == null || token.isBlank()) {
-            throw new IllegalStateException(
-                    "Vercel token not found.");
+            throw new IllegalStateException("Vercel token not found.");
         }
 
         String deploymentId =
@@ -241,18 +378,14 @@ public class VercelIntegrationServiceImpl
 
         if (project.getVercelDeploymentId() == null
                 || !project.getVercelDeploymentId().equals(deploymentId)) {
-
             throw new IllegalArgumentException(
                     "This deployment does not belong to the selected project.");
         }
 
         try {
-
             @SuppressWarnings("unchecked")
             Map<String, Object> response = restClient.get()
-                    .uri(
-                            "/v13/deployments/{deploymentId}",
-                            deploymentId)
+                    .uri("/v13/deployments/{deploymentId}", deploymentId)
                     .header("Authorization", "Bearer " + token)
                     .retrieve()
                     .body(Map.class);
@@ -262,31 +395,25 @@ public class VercelIntegrationServiceImpl
                         "Vercel returned an empty status response.");
             }
 
-            String url =
-                    normalizeUrl(pickDeploymentUrl(response));
-
-            String readyState =
-                    getText(response, "readyState");
-
-            String status =
-                    getText(response, "status");
-
+            String url = normalizeUrl(pickDeploymentUrl(response));
+            String readyState = getText(response, "readyState");
+            String status = getText(response, "status");
             String before = project.getVercelStatus();
 
-            // Update overall and Vercel statuses.
-            updateDeploymentLifecycle(
-                    project,
-                    readyState,
-                    url);
-
+            updateDeploymentLifecycle(project, readyState, url);
             projectRepository.save(project);
 
-            // Alert once, on the transition into a final state.
             String after = project.getVercelStatus();
-            if (!java.util.Objects.equals(before, after)
-                    && (ProjectStatus.VERCEL_DEPLOYED.equals(after) || ProjectStatus.VERCEL_FAILED.equals(after))) {
-                alertService.deploymentFinished(project.getUserId(), project.getName(),
-                        ProjectStatus.VERCEL_DEPLOYED.equals(after), url, project.getFailureMessage());
+            if (!Objects.equals(before, after)
+                    && (ProjectStatus.VERCEL_DEPLOYED.equals(after)
+                    || ProjectStatus.VERCEL_FAILED.equals(after))) {
+                alertService.deploymentFinished(
+                        project.getUserId(),
+                        project.getName(),
+                        ProjectStatus.VERCEL_DEPLOYED.equals(after),
+                        url,
+                        project.getVercelErrorMessage()
+                );
             }
 
             return new VercelDeploymentResponse(
@@ -298,13 +425,55 @@ public class VercelIntegrationServiceImpl
             );
 
         } catch (Exception ex) {
-
-            // Polling errors (network blips, 5xx) say nothing about the
-            // deployment itself, so the stored status is left untouched.
             throw new IllegalStateException(
                     "Unable to retrieve Vercel deployment status: "
                             + getErrorMessage(ex),
                     ex);
+        }
+    }
+
+    // =========================================================
+    // ROLLBACK
+    // =========================================================
+
+    @Override
+    public VercelDeploymentResponse rollbackToDeployment(Long projectId, String deploymentId) {
+        Project project = getOwnedProject(projectId);
+        String token = requireVercelToken();
+        String vercelName = resolveStoredVercelName(project);
+
+        if (deploymentId == null || deploymentId.isBlank()) {
+            throw new IllegalArgumentException("Deployment id is required.");
+        }
+
+        try {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> target = restClient.get()
+                    .uri("/v13/deployments/{id}", deploymentId)
+                    .header("Authorization", "Bearer " + token)
+                    .retrieve()
+                    .body(Map.class);
+
+            String readyState = getText(target, "readyState");
+            if (!"READY".equalsIgnoreCase(readyState)) {
+                throw new IllegalArgumentException("You can only roll back to a deployment that finished successfully.");
+            }
+
+            restClient.post()
+                    .uri("/v10/projects/{project}/promote/{deployment}", vercelName, deploymentId)
+                    .header("Authorization", "Bearer " + token)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(Map.of())
+                    .retrieve()
+                    .toBodilessEntity();
+
+            String url = normalizeUrl(pickDeploymentUrl(target));
+            projectRepository.updateVercelState(
+                    projectId, ProjectStatus.VERCEL_DEPLOYED, vercelName, deploymentId, url, null);
+
+            return new VercelDeploymentResponse(deploymentId, vercelName, url, "READY", readyState);
+        } catch (RestClientResponseException ex) {
+            throw new IllegalStateException("Vercel rollback failed: " + getErrorMessage(ex), ex);
         }
     }
 
@@ -316,18 +485,18 @@ public class VercelIntegrationServiceImpl
     public List<Map<String, Object>> listDeployments(Long projectId) {
         Project project = getOwnedProject(projectId);
         String token = requireVercelToken();
+        String vercelName = resolveStoredVercelName(project);
 
         try {
             @SuppressWarnings("unchecked")
             Map<String, Object> response = restClient.get()
-                    .uri("/v6/deployments?projectId={name}&limit=20",
-                            createProjectSlug(project.getName()))
+                    .uri("/v6/deployments?projectId={name}&limit=20", vercelName)
                     .header("Authorization", "Bearer " + token)
                     .retrieve()
                     .body(Map.class);
 
             Object list = response == null ? null : response.get("deployments");
-            List<Map<String, Object>> result = new java.util.ArrayList<>();
+            List<Map<String, Object>> result = new ArrayList<>();
             if (list instanceof List<?> items) {
                 for (Object item : items) {
                     if (!(item instanceof Map<?, ?> d)) continue;
@@ -348,7 +517,7 @@ public class VercelIntegrationServiceImpl
             }
             return result;
         } catch (RestClientResponseException ex) {
-            if (ex.getStatusCode().value() == 404) return List.of(); // never deployed
+            if (ex.getStatusCode().value() == 404) return List.of();
             throw new IllegalStateException("Unable to load Vercel deployments: " + getErrorMessage(ex), ex);
         }
     }
@@ -357,21 +526,20 @@ public class VercelIntegrationServiceImpl
     public List<Map<String, Object>> getDeploymentLogs(Long projectId, String deploymentId) {
         Project project = getOwnedProject(projectId);
         String token = requireVercelToken();
+        String vercelName = resolveStoredVercelName(project);
 
         if (deploymentId == null || !deploymentId.matches("[A-Za-z0-9_-]{1,64}")) {
             throw new IllegalArgumentException("Invalid deployment ID.");
         }
 
         try {
-            // Ownership: the deployment must belong to this project's Vercel project.
             @SuppressWarnings("unchecked")
             Map<String, Object> deployment = restClient.get()
                     .uri("/v13/deployments/{id}", deploymentId)
                     .header("Authorization", "Bearer " + token)
                     .retrieve()
                     .body(Map.class);
-            if (deployment == null || !createProjectSlug(project.getName())
-                    .equals(String.valueOf(deployment.get("name")))) {
+            if (deployment == null || !vercelName.equals(String.valueOf(deployment.get("name")))) {
                 throw new IllegalArgumentException("This deployment does not belong to the selected project.");
             }
 
@@ -381,12 +549,14 @@ public class VercelIntegrationServiceImpl
                     .retrieve()
                     .body(List.class);
 
-            List<Map<String, Object>> lines = new java.util.ArrayList<>();
+            List<Map<String, Object>> lines = new ArrayList<>();
             if (events != null) {
                 for (Object event : events) {
                     if (!(event instanceof Map<?, ?> e)) continue;
                     Object text = e.get("text");
-                    if (text == null && e.get("payload") instanceof Map<?, ?> payload) text = payload.get("text");
+                    if (text == null && e.get("payload") instanceof Map<?, ?> payload) {
+                        text = payload.get("text");
+                    }
                     if (text == null || String.valueOf(text).isBlank()) continue;
                     Map<String, Object> line = new LinkedHashMap<>();
                     line.put("type", e.get("type"));
@@ -400,6 +570,13 @@ public class VercelIntegrationServiceImpl
         } catch (RestClientResponseException ex) {
             throw new IllegalStateException("Unable to load Vercel build logs: " + getErrorMessage(ex), ex);
         }
+    }
+
+    private String resolveStoredVercelName(Project project) {
+        if (project.getVercelProjectName() != null && !project.getVercelProjectName().isBlank()) {
+            return project.getVercelProjectName();
+        }
+        return createProjectSlug(project.getName());
     }
 
     private String requireVercelToken() {
@@ -420,53 +597,34 @@ public class VercelIntegrationServiceImpl
             String deploymentUrl) {
 
         if (readyState == null) {
-
-            project.setStatus(ProjectStatus.PENDING);
-            project.setVercelStatus(
-                    ProjectStatus.VERCEL_DEPLOYING);
-
+            project.setVercelStatus(ProjectStatus.VERCEL_DEPLOYING);
             return;
         }
 
         switch (readyState.toUpperCase()) {
-
             case "READY":
-
                 project.setStatus(ProjectStatus.DEPLOYED);
-
-                project.setVercelStatus(
-                        ProjectStatus.VERCEL_DEPLOYED);
-
-                if (deploymentUrl != null
-                        && !deploymentUrl.isBlank()) {
-
+                project.setVercelStatus(ProjectStatus.VERCEL_DEPLOYED);
+                if (deploymentUrl != null && !deploymentUrl.isBlank()) {
                     project.setLiveUrl(deploymentUrl);
                 }
-
+                project.setVercelErrorMessage(null);
                 project.setFailedStage(null);
                 project.setFailureMessage(null);
-
                 break;
 
             case "ERROR":
             case "CANCELED":
             case "CANCELLED":
-
                 markDeploymentFailed(
                         project,
                         "VERCEL_DEPLOY",
-                        "Vercel deployment state: " + readyState);
-
+                        "Vercel deployment state: " + readyState
+                );
                 break;
 
             default:
-
-                // BUILDING, QUEUED, INITIALIZING, etc.
-                project.setStatus(ProjectStatus.PENDING);
-
-                project.setVercelStatus(
-                        ProjectStatus.VERCEL_DEPLOYING);
-
+                project.setVercelStatus(ProjectStatus.VERCEL_DEPLOYING);
                 break;
         }
     }
@@ -476,18 +634,14 @@ public class VercelIntegrationServiceImpl
             String failedStage,
             String failureMessage) {
 
-        project.setStatus(ProjectStatus.FAILED);
+        String message = (failureMessage == null || failureMessage.isBlank())
+                ? "Vercel deployment failed."
+                : failureMessage;
 
-        project.setVercelStatus(
-                ProjectStatus.VERCEL_FAILED);
-
+        project.setVercelStatus(ProjectStatus.VERCEL_FAILED);
+        project.setVercelErrorMessage(message);
         project.setFailedStage(failedStage);
-
-        project.setFailureMessage(
-                failureMessage == null
-                        ? "Vercel deployment failed."
-                        : failureMessage);
-
+        project.setFailureMessage(message);
         projectRepository.save(project);
     }
 
@@ -496,9 +650,10 @@ public class VercelIntegrationServiceImpl
     // =========================================================
 
     private Project getOwnedProject(Long projectId) {
+        return getOwnedProject(projectId, currentUserProvider.getCurrentUserId());
+    }
 
-        Long userId = currentUserProvider.getCurrentUserId();
-
+    private Project getOwnedProject(Long projectId, Long userId) {
         return projectRepository
                 .findByIdAndUserId(projectId, userId)
                 .orElseThrow(() ->
@@ -512,42 +667,54 @@ public class VercelIntegrationServiceImpl
 
     private Map<String, String> resolveGitHubRepository(
             String githubToken,
-            String projectName) {
+            Project project) {
 
         try {
-            @SuppressWarnings("unchecked")
-            Map<String, Object> user = githubClient.get()
-                    .uri("/user")
-                    .header("Authorization", "Bearer " + githubToken)
-                    .retrieve()
-                    .body(Map.class);
+            String owner = null;
+            String repoSlug = null;
 
-            String owner = getText(user, "login");
-            if (owner == null || owner.isBlank()) {
-                throw new IllegalStateException(
-                        "GitHub did not return the authenticated username.");
+            Matcher matcher = project.getGithubUrl() == null
+                    ? null
+                    : GITHUB_REPO_URL.matcher(project.getGithubUrl().trim());
+            if (matcher != null && matcher.find()) {
+                owner = matcher.group(1);
+                repoSlug = matcher.group(2);
+            }
+
+            if (owner == null || owner.isBlank() || repoSlug == null || repoSlug.isBlank()) {
+                @SuppressWarnings("unchecked")
+                Map<String, Object> user = githubClient.get()
+                        .uri("/user")
+                        .header("Authorization", "Bearer " + githubToken)
+                        .retrieve()
+                        .body(Map.class);
+
+                owner = getText(user, "login");
+                if (owner == null || owner.isBlank()) {
+                    throw new IllegalStateException(
+                            "GitHub did not return the authenticated username.");
+                }
+                repoSlug = createProjectSlug(project.getName());
             }
 
             @SuppressWarnings("unchecked")
             Map<String, Object> repository = githubClient.get()
-                    .uri("/repos/{owner}/{repo}", owner, projectName)
+                    .uri("/repos/{owner}/{repo}", owner, repoSlug)
                     .header("Authorization", "Bearer " + githubToken)
                     .retrieve()
                     .body(Map.class);
 
             if (repository == null) {
                 throw new IllegalStateException(
-                        "GitHub repository was not found: "
-                                + owner + "/" + projectName);
+                        "GitHub repository was not found: " + owner + "/" + repoSlug);
             }
 
             String repositoryName = getText(repository, "name");
             String defaultBranch = getText(repository, "default_branch");
-            // GitHub numeric repository ID required by Vercel gitSource.
             String repositoryId = getText(repository, "id");
 
             if (repositoryName == null || repositoryName.isBlank()) {
-                repositoryName = projectName;
+                repositoryName = repoSlug;
             }
             if (defaultBranch == null || defaultBranch.isBlank()) {
                 defaultBranch = "main";
@@ -595,8 +762,7 @@ public class VercelIntegrationServiceImpl
         } catch (RestClientResponseException ex) {
             if (ex.getStatusCode().value() != 404) {
                 throw new IllegalStateException(
-                        "Unable to check Vercel project: "
-                                + ex.getResponseBodyAsString(), ex);
+                        "Unable to check Vercel project: " + ex.getResponseBodyAsString(), ex);
             }
         }
 
@@ -614,14 +780,11 @@ public class VercelIntegrationServiceImpl
                     .body(Map.class);
 
             if (createdProject == null) {
-                throw new IllegalStateException(
-                        "Vercel returned an empty project response.");
+                throw new IllegalStateException("Vercel returned an empty project response.");
             }
             return createdProject;
 
         } catch (RestClientResponseException ex) {
-            // A concurrent request may have created the same project after
-            // our initial lookup. Re-fetch it on a conflict.
             if (ex.getStatusCode().value() == 409) {
                 @SuppressWarnings("unchecked")
                 Map<String, Object> existingProject = restClient.get()
@@ -642,47 +805,10 @@ public class VercelIntegrationServiceImpl
     }
 
     // =========================================================
-    // FILE PATH VALIDATION
-    // =========================================================
-
-    private String validateFilePath(String filePath) {
-
-        if (filePath == null || filePath.isBlank()) {
-
-            throw new IllegalStateException(
-                    "Generated file has an empty file path.");
-        }
-
-        String normalized =
-                filePath.replace("\\", "/").trim();
-
-        if (normalized.startsWith("/")
-                || normalized.contains(":")) {
-
-            throw new IllegalStateException(
-                    "Invalid generated file path: " + filePath);
-        }
-
-        String[] pathParts = normalized.split("/");
-
-        for (String part : pathParts) {
-
-            if (part.equals("..") || part.isBlank()) {
-
-                throw new IllegalStateException(
-                        "Invalid generated file path: " + filePath);
-            }
-        }
-
-        return normalized;
-    }
-
-    // =========================================================
     // PROJECT NAME
     // =========================================================
 
     private String createProjectSlug(String projectName) {
-
         if (projectName == null || projectName.isBlank()) {
             return "code-architect-project";
         }
@@ -709,15 +835,12 @@ public class VercelIntegrationServiceImpl
     // =========================================================
 
     private String normalizeUrl(String url) {
-
         if (url == null || url.isBlank()) {
             return null;
         }
-
         if (!url.startsWith("http")) {
             return "https://" + url;
         }
-
         return url;
     }
 
@@ -725,14 +848,10 @@ public class VercelIntegrationServiceImpl
     // JSON RESPONSE HELPERS
     // =========================================================
 
-    private String getText(
-            Map<String, Object> node,
-            String fieldName) {
-
+    private String getText(Map<String, Object> node, String fieldName) {
         if (node == null) {
             return null;
         }
-
         Object value = node.get(fieldName);
         return value == null ? null : String.valueOf(value);
     }
@@ -741,147 +860,91 @@ public class VercelIntegrationServiceImpl
     // PROJECT NAME / SETTINGS / URL HELPERS
     // =========================================================
 
-    private String resolveProjectName(
-            Project project,
-            VercelDeployRequest request) {
-
+    private String resolveProjectName(Project project, VercelDeployRequest request) {
         if (request != null
                 && request.getProjectName() != null
                 && !request.getProjectName().isBlank()) {
-
             return createProjectSlug(request.getProjectName());
         }
-
         return createProjectSlug(project.getName());
     }
 
-    /**
-     * Vercel hosts the web frontend only. Generated full-stack projects keep
-     * the frontend in a sub-folder, so point Vercel at that folder and pick the
-     * matching framework preset instead of deploying the repository root.
-     */
-    private Map<String, Object> buildProjectSettings(
-        List<GeneratedFile> files) {
+    private Map<String, Object> buildProjectSettings(List<GeneratedFile> files) {
+        Map<String, String> contentByPath = new HashMap<>();
 
-    Map<String, String> contentByPath = new HashMap<>();
-
-    for (GeneratedFile file : files) {
-        if (file.getFilePath() == null) {
-            continue;
+        for (GeneratedFile file : files) {
+            if (file.getFilePath() == null) {
+                continue;
+            }
+            String path = file.getFilePath().replace("\\", "/").trim();
+            contentByPath.put(path, file.getFileContent() == null ? "" : file.getFileContent());
         }
 
-        String path = file.getFilePath()
-                .replace("\\", "/")
-                .trim();
-
-        contentByPath.put(
-                path,
-                file.getFileContent() == null
-                        ? ""
-                        : file.getFileContent()
-        );
-    }
-
-    // Detect the frontend root directory.
-    String root = null;
-
-    for (String candidate : List.of(
-            "",
-            "frontend/",
-            "client/",
-            "web/"
-    )) {
-        if (contentByPath.containsKey(candidate + "package.json")) {
-            root = candidate;
-            break;
+        String root = null;
+        for (String candidate : List.of("", "frontend/", "client/", "web/")) {
+            if (contentByPath.containsKey(candidate + "package.json")) {
+                root = candidate;
+                break;
+            }
         }
-    }
 
-    Map<String, Object> settings = new HashMap<>();
+        Map<String, Object> settings = new HashMap<>();
 
-    // Static HTML project.
-    if (root == null) {
+        if (root == null) {
+            if (!contentByPath.containsKey("index.html")) {
+                throw new IllegalArgumentException(
+                        "No frontend package.json or root index.html found.");
+            }
+            settings.put("framework", null);
+            settings.put("buildCommand", null);
+            settings.put("installCommand", null);
+            settings.put("outputDirectory", ".");
+            return settings;
+        }
 
-        if (!contentByPath.containsKey("index.html")) {
+        String packageJson = contentByPath.get(root + "package.json");
+        String lowerPackageJson = packageJson.toLowerCase();
+
+        String framework;
+        String buildCommand = "npm run build";
+        String outputDirectory = "dist";
+
+        if (lowerPackageJson.contains("\"next\"")) {
+            framework = "nextjs";
+            outputDirectory = null;
+        } else if (lowerPackageJson.contains("\"vite\"")) {
+            framework = "vite";
+            outputDirectory = "dist";
+        } else if (lowerPackageJson.contains("\"react-scripts\"")) {
+            framework = "create-react-app";
+            outputDirectory = "build";
+        } else if (lowerPackageJson.contains("\"@angular/core\"")) {
+            framework = "angular";
+            outputDirectory = "dist";
+        } else {
             throw new IllegalArgumentException(
-                    "No frontend package.json or root index.html found."
-            );
+                    "Unsupported frontend framework. "
+                            + "Currently supported: Vite, Next.js, "
+                            + "Create React App and Angular.");
         }
 
-        settings.put("framework", null);
-        settings.put("buildCommand", null);
-        settings.put("installCommand", null);
-        settings.put("outputDirectory", ".");
+        if (!root.isEmpty()) {
+            settings.put("rootDirectory", root.substring(0, root.length() - 1));
+        }
+
+        settings.put("framework", framework);
+        settings.put("buildCommand", buildCommand);
+        settings.put("installCommand", "npm install");
+
+        if (outputDirectory != null) {
+            settings.put("outputDirectory", outputDirectory);
+        }
 
         return settings;
     }
 
-    String packageJson = contentByPath
-            .get(root + "package.json");
-
-    String lowerPackageJson = packageJson.toLowerCase();
-
-    // Detect frontend framework.
-    String framework = null;
-    String buildCommand = "npm run build";
-    String outputDirectory = "dist";
-
-    if (lowerPackageJson.contains("\"next\"")) {
-
-        framework = "nextjs";
-        outputDirectory = null;
-
-    } else if (lowerPackageJson.contains("\"vite\"")) {
-
-        framework = "vite";
-        outputDirectory = "dist";
-
-    } else if (lowerPackageJson.contains("\"react-scripts\"")) {
-
-        framework = "create-react-app";
-        outputDirectory = "build";
-
-    } else if (lowerPackageJson.contains("\"@angular/core\"")) {
-
-        framework = "angular";
-        outputDirectory = "dist";
-
-    } else {
-        throw new IllegalArgumentException(
-                "Unsupported frontend framework. "
-                        + "Currently supported: Vite, Next.js, "
-                        + "Create React App and Angular."
-        );
-    }
-
-    // Configure the frontend root.
-    if (!root.isEmpty()) {
-        settings.put(
-                "rootDirectory",
-                root.substring(0, root.length() - 1)
-        );
-    }
-
-    settings.put("framework", framework);
-    settings.put("buildCommand", buildCommand);
-    settings.put("installCommand", "npm install");
-
-    if (outputDirectory != null) {
-        settings.put("outputDirectory", outputDirectory);
-    }
-
-    return settings;
-}
-
-    /**
-     * Unique deployment URLs sit behind Vercel's deployment protection and
-     * ask visitors to sign in. The project alias is the shareable address.
-     */
     private String pickDeploymentUrl(Map<String, Object> deployment) {
-
-        Object aliasesValue = deployment == null
-                ? null
-                : deployment.get("alias");
+        Object aliasesValue = deployment == null ? null : deployment.get("alias");
 
         if (aliasesValue instanceof List<?> aliases) {
             for (Object alias : aliases) {
@@ -894,19 +957,12 @@ public class VercelIntegrationServiceImpl
         return getText(deployment, "url");
     }
 
-    // =========================================================
-    // ERROR MESSAGE
-    // =========================================================
-
     private String getErrorMessage(Exception ex) {
-
         if (ex instanceof RestClientResponseException responseException) {
-
             return responseException.getStatusCode()
                     + " - "
                     + responseException.getResponseBodyAsString();
         }
-
         return ex.getMessage() == null
                 ? "Unknown Vercel error."
                 : ex.getMessage();

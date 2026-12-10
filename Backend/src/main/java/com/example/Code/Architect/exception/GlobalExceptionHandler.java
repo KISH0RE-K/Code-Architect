@@ -1,6 +1,8 @@
 package com.example.Code.Architect.exception;
 
 import com.example.Code.Architect.dto.response.ApiErrorResponse;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -22,6 +24,24 @@ public class GlobalExceptionHandler {
                 ? HttpStatus.TOO_MANY_REQUESTS
                 : HttpStatus.valueOf(422);
         return new ResponseEntity<>(new ApiErrorResponse(ex.getMessage(), ex.getKind().errorCode), status);
+    }
+
+    @ExceptionHandler(FileConflictException.class)
+    public ResponseEntity<Map<String, Object>> handleFileConflict(FileConflictException ex) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("fileId", ex.getFileId());
+        data.put("filePath", ex.getFilePath());
+        data.put("currentContent", ex.getCurrentContent());
+        data.put("currentVersion", ex.getCurrentVersion());
+        data.put("editorName", ex.getEditorName());
+        data.put("changedAt", ex.getChangedAt());
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("success", false);
+        body.put("message", ex.getMessage());
+        body.put("errorCode", "ERR_FILE_CONFLICT");
+        body.put("data", data);
+        return new ResponseEntity<>(body, HttpStatus.CONFLICT);
     }
 
     @ExceptionHandler(ResourceNotFoundException.class)
@@ -54,7 +74,8 @@ public class GlobalExceptionHandler {
             if (cause instanceof AiLimitException limit) return handleAiLimit(limit);
         }
         String msg = ex.getMessage() != null ? ex.getMessage() : "Invalid operation state";
-        if (msg.contains("Gemini") || msg.contains("GitHub") || msg.contains("Vercel")) {
+        if (msg.contains("Gemini") || msg.contains("GitHub")
+                || msg.contains("Vercel") || msg.contains("Render")) {
             return new ResponseEntity<>(new ApiErrorResponse(msg, "ERR_EXTERNAL_API"), HttpStatus.BAD_GATEWAY);
         }
         return new ResponseEntity<>(new ApiErrorResponse(msg, "ERR_CONFLICT"), HttpStatus.CONFLICT);
